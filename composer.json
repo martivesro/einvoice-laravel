@@ -1,0 +1,22 @@
+{
+    "name": "martive/einvoice-laravel",
+    "description": "Laravel bridge for martive/einvoice: read EN 16931 / Peppol e-invoices in Laravel. Placeholder, not implemented yet.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["e-invoice", "einvoice", "en16931", "peppol", "ubl", "efaktura", "laravel"],
+    "authors": [
+        {"name": "Martive s.r.o."}
+    ],
+    "require": {
+        "php": ">=8.2",
+        "martive/einvoice": "^0.1",
+        "illuminate/support": "^12.0 || ^13.0"
+    },
+    "autoload": {
+        "psr-4": {"Martive\\EInvoiceLaravel\\": "src/"}
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable"
+}
