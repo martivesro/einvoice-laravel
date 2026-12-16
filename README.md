@@ -388,7 +388,7 @@ Laravel merges a published file with the package's at the top level only; a nest
 | PHP | 8.2 to 8.5 |
 | Laravel | 12.x, 13.x (13.x needs PHP 8.3 or newer) |
 
-Laravel 13 additionally needs a release of martive/einvoice that allows brick/math 0.14 (Laravel 13 requires it; martive/einvoice 0.1.0 allows 0.12 only). Until then Composer installs this package with Laravel 12 only. Laravel 11 is not supported: its security support ended in March 2026.
+Laravel 11 is not supported: its security support ended in March 2026.
 
 CI runs the tests on every supported PHP and Laravel combination, plus a run with the lowest allowed dependencies.
 
