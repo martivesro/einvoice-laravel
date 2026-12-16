@@ -5,7 +5,7 @@
 [![PHP version](https://img.shields.io/packagist/dependency-v/martive/einvoice-laravel/php)](https://packagist.org/packages/martive/einvoice-laravel)
 [![Downloads](https://img.shields.io/packagist/dt/martive/einvoice-laravel)](https://packagist.org/packages/martive/einvoice-laravel)
 
-Laravel bridge for [martive/einvoice](https://github.com/martivesro/einvoice): read, validate and write European e-invoices (EN 16931 / Peppol BIS Billing 3.0) through the service container, check uploads with a validation rule, inspect files with Artisan, and exchange documents with Slovak Peppol providers through SAPI-SK.
+Laravel bridge for [martive/einvoice](https://github.com/martivesro/einvoice): read, validate and write European e-invoices (EN 16931 / Peppol BIS Billing 3.0, UBL and CII, Factur-X / ZUGFeRD) through the service container, show findings in your users' language, check uploads with a validation rule, render an invoice as HTML in a Blade view, inspect files with Artisan, ask the Peppol network whether a participant can receive an invoice, and exchange documents with Slovak Peppol providers through SAPI-SK.
 
 > **Status: early.** The core library is pre-1.0 and its API can still change; this package follows it. Everything below is tested, with the limits stated in each section: validation is the library's own implementation of the published rules (not the official Schematron), and the SAPI-SK client has **never been run against a real provider**.
 
@@ -17,7 +17,7 @@ Symfony users have [martive/einvoice-symfony](https://github.com/martivesro/einv
 composer require martive/einvoice-laravel
 ```
 
-It installs the core library, [martive/einvoice](https://packagist.org/packages/martive/einvoice) `^0.1`, with it.
+It installs the core library, [martive/einvoice](https://packagist.org/packages/martive/einvoice) `^0.2`, with it. Upgrading from 0.1: see [CHANGELOG.md](CHANGELOG.md#020---unreleased).
 
 Package discovery registers `Martive\EInvoiceLaravel\EInvoiceServiceProvider`. Publish the configuration and, to change the messages, the translations:
 
@@ -26,18 +26,23 @@ php artisan vendor:publish --tag=einvoice-config   # config/einvoice.php
 php artisan vendor:publish --tag=einvoice-lang     # lang/vendor/einvoice/{en,sk}
 ```
 
-Nothing else is needed: the SAPI-SK client talks HTTP through Guzzle, which `laravel/framework` already requires.
+Nothing else is needed: the SAPI-SK client and the Peppol lookup talk HTTP through Guzzle, which `laravel/framework` already requires.
 
 ## Services
 
-Every binding is a singleton, built when first used. Type-hint the class and the container does the rest.
+Every binding is a singleton (except `HtmlRenderer`, which follows the current locale), built when first used. Type-hint the class and the container does the rest. Resolving a binding never touches the network.
 
 | Class | What it is |
 |---|---|
 | `Martive\EInvoice\Reader\InvoiceReader` | Reads UBL, CII, ISDOC 6.x, ISDOCX, and PDFs with an embedded invoice (Factur-X, ZUGFeRD 2, XRechnung, ISDOC.PDF). Limits from `reader.max_bytes` and `reader.max_container_bytes` |
 | `Martive\EInvoice\Validation\Validator` | `Validator::default()` (or `en16931()`), plus the sanity rules if enabled, your rule sets and your country profiles |
 | `Martive\EInvoice\Country\CountryProfiles` | The registry the validator uses: the library's profiles plus yours |
-| `Martive\EInvoice\Writer\InvoiceWriter` | Writes UBL 2.1 Invoice / CreditNote |
+| `Martive\EInvoice\Validation\Messages\MessageTranslator` | Puts findings into another language: the built-in catalogues plus the directories in `messages.catalogues` |
+| `Martive\EInvoice\Writer\InvoiceWriter` | Writes UBL 2.1 Invoice / CreditNote, or CII D16B with `Format::Cii`. Options `writer.pretty_print`, `writer.cii_guideline_id` |
+| `Martive\EInvoice\Writer\Pdf\FacturXWriter` | Turns a PDF/A into a Factur-X / ZUGFeRD hybrid (**experimental** in the core). Option `facturx.allow_non_pdf_a` |
+| `Martive\EInvoiceLaravel\Render\HtmlRendererFactory` | Gives the core's `HtmlRenderer` for a locale, by default the application's |
+| `Martive\EInvoice\Render\HtmlRenderer` | The HTML view of an invoice in the current locale (not shared) |
+| `Martive\EInvoice\Peppol\Lookup\ParticipantLookup` | Peppol SML/SMP lookup: is a participant registered, can it receive an invoice, through which access point. Options under `peppol` |
 | `Martive\EInvoiceLaravel\Sapi\SapiClientFactory` | Builds SAPI-SK clients at runtime (multi-tenant) |
 | `Martive\EInvoiceLaravel\Sapi\SapiClients` | The SAPI-SK clients of the configuration, by name |
 | `Martive\EInvoice\Country\Sk\Sapi\SapiClient` | The default configured client |
@@ -90,7 +95,7 @@ $report->fatals();    // list<Finding>: ruleId, severity, message, term, locatio
 $report->warnings();
 ```
 
-By default this is the library's `Validator::default()`: the EN 16931 rules, the Peppol BIS Billing 3.0 rules, and the rules of the seller's country (BT-40) when a profile exists for it. With `validation.preset` set to `en16931` it is `Validator::en16931()`: EN 16931 only, no Peppol and no country rules. `validation.sanity_rules` adds the library's own plausibility checks (`MRT-…`, warnings only).
+By default this is the library's `Validator::default()`: the EN 16931 rules, the Peppol BIS Billing 3.0 rules, and the rules of the seller's country (BT-40) when a profile exists for it. The core has profiles for Belgium, Denmark, Germany and Slovakia built in; nothing needs registering. A document that claims XRechnung in BT-24 gets the XRechnung 3.0 rules instead of the Peppol rules, whatever the seller's country, exactly as with `Validator::default()`, also when you add profiles or rule sets of your own. With `validation.preset` set to `en16931` it is `Validator::en16931()`: EN 16931 only, no Peppol and no country rules. `validation.sanity_rules` adds the library's own plausibility checks (`MRT-…`, warnings only).
 
 **Your own rules.** List classes implementing `Martive\EInvoice\Validation\RuleSet` in `validation.rule_sets`. They are resolved from the container (so they can have dependencies) and run for every invoice:
 
@@ -137,14 +142,111 @@ $this->app->tag([CzechProfile::class], EInvoiceServiceProvider::COUNTRY_PROFILE_
 ### Write
 
 ```php
+use Martive\EInvoice\Format;
 use Martive\EInvoice\Writer\InvoiceWriter;
 
-$xml = $this->writer->write($invoice); // UBL Invoice, or CreditNote for a credit note
+$xml = $this->writer->write($invoice);              // UBL Invoice, or CreditNote for a credit note
+$cii = $this->writer->write($invoice, Format::Cii); // UN/CEFACT CII D16B, invoice or credit note
 ```
 
-Validate before writing: the writer writes the model as it is and throws `UnwritableInvoiceException` instead of dropping a term UBL has no place for. Build invoices with the core's `Martive\EInvoice\Builder\InvoiceBuilder` (see the [core README](https://github.com/martivesro/einvoice#build-an-invoice)). `writer.pretty_print` indents the output.
+Validate before writing: the writer writes the model as it is and throws `UnwritableInvoiceException` instead of dropping a term the format has no place for. Build invoices with the core's `Martive\EInvoice\Builder\InvoiceBuilder` (see the [core README](https://github.com/martivesro/einvoice#build-an-invoice)). `writer.pretty_print` indents the output. CII gets the invoice's own specification identifier (BT-24), else EN 16931; `writer.cii_guideline_id` writes another one (a CIUS or profile) into CII only.
+
+**Factur-X / ZUGFeRD (experimental).** `FacturXWriter` embeds the invoice as `factur-x.xml` in a PDF that is already PDF/A (part 1, 2 or 3) and returns a hybrid that claims PDF/A-3. The core marks it experimental: its API may change in a minor release.
+
+```php
+use Martive\EInvoice\Writer\Pdf\FacturXWriter;
+
+$hybrid = app(FacturXWriter::class)->fromInvoice($pdfABytes, $invoice); // EN 16931 profile
+$hybrid->bytes;  // the new PDF
+$hybrid->pdfA;   // "3B", ...
+```
+
+It does not make a PDF into PDF/A. A PDF that is not PDF/A, an encrypted or a signed one is refused with `UnsupportedPdfException`; `facturx.allow_non_pdf_a` accepts a non-PDF/A input, but the result is then not a conformant Factur-X file. The largest PDF it accepts is `reader.max_container_bytes`. A PSR-20 clock bound as `Psr\Clock\ClockInterface` sets the embedded file's date.
 
 > Written documents are checked by the library's own validator and, in the core's test suite, against the OASIS UBL 2.1 XSD. They have not been sent through a real provider yet.
+
+## Messages in other languages
+
+Every finding has an English message (`$finding->message`). The core's `MessageTranslator` says the same in another language: English and Slovak for every rule, Danish and German for those countries' rules; anything without a translation stays English. The bound translator also knows the catalogue directories in `messages.catalogues`, where yours win over the built-in ones:
+
+```php
+use Martive\EInvoice\Validation\Messages\MessageTranslator;
+
+$translator = app(MessageTranslator::class);
+$translator->translate($finding, app()->getLocale());          // the message
+$translator->describe($finding, 'sk');                         // "[BR-CO-15] …", like (string) $finding
+$report->describe(app()->getLocale(), $translator);           // every finding
+```
+
+```php
+// config/einvoice.php
+'messages' => [
+    'catalogues' => [resource_path('einvoice/messages')], // de.php, sk.php, …: rule key => template
+],
+```
+
+The validation rule and `einvoice:inspect` use it with the application's locale (`App::getLocale()`). `$finding->messageKey` and `$finding->parameters` carry the message as data, for a translation of your own. The catalogue format is in the core's [docs/messages.md](https://github.com/martivesro/einvoice/blob/main/docs/messages.md).
+
+## HTML view
+
+The core's `HtmlRenderer` shows an invoice as readable HTML: every value escaped, no scripts, no external resources, only http(s) links. The `<x-einvoice-invoice>` Blade component renders it as a fragment, in the current locale:
+
+```blade
+<x-einvoice-invoice :invoice="$invoice" />
+<x-einvoice-invoice :invoice="$invoice" :report="$report" locale="sk" />
+```
+
+The fragment is already escaped and is output as HTML, not escaped twice. It has no inline style, so a strict Content-Security-Policy keeps working; add the core's stylesheet to your CSS build, or inline it with a nonce:
+
+```blade
+<style nonce="{{ $cspNonce }}">{!! \Martive\EInvoice\Render\HtmlRenderer::stylesheet() !!}</style>
+```
+
+Without Blade, or for a whole page (with its own CSP meta tag):
+
+```php
+use Martive\EInvoiceLaravel\Render\HtmlRendererFactory;
+
+$fragment = app(HtmlRendererFactory::class)->forLocale()->renderFragment($invoice, $report);
+$page = app(HtmlRendererFactory::class)->forLocale('sk')->render($invoice);
+```
+
+Labels exist in English and Slovak; another locale falls back to English instead of failing. `render.translations` names a directory with label files of your own (`<locale>.php`, see the core's `src/Render/translations/en.php` for the keys), searched first.
+
+## Peppol participant lookup
+
+`ParticipantLookup` asks the Peppol network what a sending access point asks before it sends: the SML over DNS, then the participant's SMP over HTTPS, with the SMP's XML signature checked. Nothing is looked up until you call it.
+
+```php
+use Martive\EInvoice\Peppol\Lookup\ParticipantLookup;
+
+public function __construct(private readonly ParticipantLookup $peppol) {}
+
+$this->peppol->isRegistered('0245:2020798351');   // DNS only
+$this->peppol->canReceive('0245:2020798351');     // BIS Billing 3.0 invoice, active AS4 endpoint
+$this->peppol->endpoint('0245:2020798351')?->address;
+```
+
+```php
+// config/einvoice.php
+'peppol' => [
+    'network' => 'production',            // or "test"
+    'dns' => 'native',                    // dns_get_record(); "doh": DNS over HTTPS (doh_endpoint, require_dnssec)
+    'trust_anchors' => [
+        storage_path('peppol/root-g3.pem'),
+        storage_path('peppol/smp-ca-g3.pem'),
+    ],
+    'require_trusted_signature' => true,
+    'cache' => 'cache',                   // "none", "memory", "cache" (a Laravel store) or a LookupCache binding
+    'cache_store' => 'redis',
+],
+```
+
+- **Trust anchors.** Without them a signature is checked against the certificate in the answer only (`SignatureStatus::SignerNotChecked`): anyone could have made it. The Peppol G3 root and SMP CA are not shipped (by the core or here); get them from OpenPeppol, check their fingerprints and give the root and the SMP CA of the network you query, never the access point CA. Set `require_trusted_signature` when you act on the endpoint. The files are read when the lookup is first used. Signature checks need `ext-openssl`.
+- **HTTP.** The `http_client`, `request_factory` and `clock` bindings are found as for SAPI-SK; the Guzzle client made by default has redirects off and a 10-second timeout. A client of your own must not follow redirects either: the lookup refuses SMP redirects, as the specification says. With `dns` `doh` the DNS queries go through the same client.
+- **Cache.** `cache` `cache` keeps answers in a Laravel store (`Martive\EInvoiceLaravel\Peppol\CacheLookupCache`) for `cache_ttl` seconds. Signatures are checked again on every read, so the store need not be trusted with integrity. After a failed delivery, look up again without the cache.
+
+What the lookup checks and what it does not (revocation, PINT wildcards) is in the core's [docs/peppol-lookup.md](https://github.com/martivesro/einvoice/blob/main/docs/peppol-lookup.md).
 
 ## Validation rule
 
@@ -164,6 +266,7 @@ $request->validate([
 |---|---|---|
 | `validate` | `false` | `false`: the value must be a readable e-invoice. `true`: also run the container's `Validator`; every fatal finding is one error message (warnings never are) |
 | `maxFindings` | `20` | At most this many finding messages, then one that counts the rest |
+| `locale` | `null` | The language of the findings' text (`:message`, `:location`); `null`: the application's locale |
 
 One message per problem, each a translation key under `einvoice::validation`:
 
@@ -178,7 +281,7 @@ One message per problem, each a translation key under `einvoice::validation`:
 | `more_findings` | The :attribute breaks :count more rules. (pluralised) |
 | `type` | The :attribute must be a file or a string. |
 
-English and Slovak are included; publish the translations to change them or add a language. The finding text (`:message`) comes from the library and is in English. `null` and `''` pass (add `required`). Messages never contain a file path or a library exception message: an uploaded file's path is the server's temporary file.
+English and Slovak are included; publish the translations to change them or add a language. The finding text (`:message`) and its location (`:location`) come from the bound `MessageTranslator`, in the application's locale (or the rule's `locale`); a locale without a catalogue gets English. `null` and `''` pass (add `required`). Messages never contain a file path or a library exception message: an uploaded file's path is the server's temporary file.
 
 ## Artisan
 
@@ -216,7 +319,9 @@ Fatal (2)
  [ERROR] Invalid: 2 fatal finding(s).
 ```
 
-`--format=json` prints the same as JSON (snake_case keys, amounts as exact decimal strings, `validation` with `valid`, `fatal_count`, `warning_count` and `findings` when `--validate` is given; `{"error": "..."}` when the file cannot be read).
+`--format=json` prints the same as JSON (snake_case keys, amounts as exact decimal strings, `validation` with `valid`, `fatal_count`, `warning_count` and `findings` when `--validate` is given; `{"error": "..."}` when the file cannot be read). Each finding has `rule_id`, `severity`, `message`, `term`, `location` and `message_key` (the catalogue key, e.g. `BR-CO-15`, the same in every language; `null` for a plain-text finding of a third-party rule set).
+
+Findings are written in the application's locale; `--locale=sk` (or `en`, `sk_SK`, …) chooses another. Pass `--locale=en` in scripts that read the English message.
 
 Exit code 1 when the file cannot be read, or with `--validate` when any finding is fatal; warnings alone exit 0. An unknown `--format` exits 2.
 
@@ -351,6 +456,16 @@ return [
     ],
     'writer' => [
         'pretty_print' => false,
+        'cii_guideline_id' => null,      // BT-24 written into CII; null: the invoice's own, else EN 16931
+    ],
+    'facturx' => [
+        'allow_non_pdf_a' => false,      // FacturXWriter (experimental): accept a PDF that is not PDF/A
+    ],
+    'messages' => [
+        'catalogues' => [],              // directories of your own <locale>.php catalogues, over the built-in ones
+    ],
+    'render' => [
+        'translations' => null,          // a directory of HTML view labels (<locale>.php), searched first
     ],
     'validation' => [
         'preset' => 'peppol',            // "peppol": Validator::default(); "en16931": Validator::en16931()
@@ -358,6 +473,23 @@ return [
         'sanity_max_days_ahead' => 7,    // MRT-001: how far in the future an issue date may lie
         'rule_sets' => [],               // RuleSet classes, run for every invoice
         'country_profiles' => [],        // CountryProfile classes
+    ],
+    'peppol' => [
+        'network' => env('EINVOICE_PEPPOL_NETWORK', 'production'), // or "test"
+        'dns' => env('EINVOICE_PEPPOL_DNS', 'native'),             // or "doh"
+        'doh_endpoint' => 'https://cloudflare-dns.com/dns-query',  // with "doh"
+        'require_dnssec' => false,                                 // with "doh"
+        'trust_anchors' => [],                                     // PEM/DER file paths: Peppol root + SMP CA
+        'require_trusted_signature' => false,
+        'cache' => env('EINVOICE_PEPPOL_CACHE', 'none'),           // "none", "memory", "cache" or a binding
+        'cache_store' => env('EINVOICE_PEPPOL_CACHE_STORE'),       // with "cache"; null: the default store
+        'cache_prefix' => 'einvoice.peppol.',
+        'cache_ttl' => 3600,
+        'max_response_bytes' => 5 * 1024 * 1024,
+        'sml_zone' => null,                                        // a private SML zone
+        'http_client' => null,                                     // bindings; null: the interface's, else Guzzle
+        'request_factory' => null,
+        'clock' => null,
     ],
     'sapi' => [
         'default' => env('EINVOICE_SAPI_CLIENT', 'default'),
@@ -394,6 +526,7 @@ Laravel merges a published file with the package's at the top level only; a nest
 |---|---|
 | PHP | 8.2 to 8.5 |
 | Laravel | 12.x, 13.x (13.x needs PHP 8.3 or newer) |
+| martive/einvoice | 0.2.x |
 
 Laravel 11 is not supported: its security support ended in March 2026.
 
