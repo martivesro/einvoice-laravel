@@ -1,16 +1,396 @@
 # einvoice-laravel
 
-> **Placeholder.** Nothing is implemented yet. Do not install this package.
+Laravel bridge for [martive/einvoice](https://github.com/martivesro/einvoice): read, validate and write European e-invoices (EN 16931 / Peppol BIS Billing 3.0) through the service container, check uploads with a validation rule, inspect files with Artisan, and exchange documents with Slovak Peppol providers through SAPI-SK.
 
-The planned Laravel bridge for [martive/einvoice](https://github.com/martivesro/einvoice), a PHP library that reads European e-invoices (EN 16931 / Peppol BIS Billing 3.0).
+> **Status: early.** The core library is pre-1.0 and its API can still change; this package follows it. Everything below is tested, with the limits stated in each section: validation is the library's own implementation of the published rules (not the official Schematron), and the SAPI-SK client has **never been run against a real provider**.
 
-Planned:
+Symfony users have [martive/einvoice-symfony](https://github.com/martivesro/einvoice-symfony), with the same features.
 
-- a service provider that registers `InvoiceReader` in the container
-- a publishable config file (largest accepted document size)
-- a validation rule for uploaded e-invoice files
+## Install
 
-Until then, use the core library directly; it has no framework dependency. Symfony users have [martive/einvoice-symfony](https://github.com/martivesro/einvoice-symfony).
+```bash
+composer require martive/einvoice-laravel
+```
+
+Package discovery registers `Martive\EInvoiceLaravel\EInvoiceServiceProvider`. Publish the configuration and, to change the messages, the translations:
+
+```bash
+php artisan vendor:publish --tag=einvoice-config   # config/einvoice.php
+php artisan vendor:publish --tag=einvoice-lang     # lang/vendor/einvoice/{en,sk}
+```
+
+Nothing else is needed: the SAPI-SK client talks HTTP through Guzzle, which `laravel/framework` already requires.
+
+## Services
+
+Every binding is a singleton, built when first used. Type-hint the class and the container does the rest.
+
+| Class | What it is |
+|---|---|
+| `Martive\EInvoice\Reader\InvoiceReader` | Reads UBL, CII, ISDOC 6.x, ISDOCX, and PDFs with an embedded invoice (Factur-X, ZUGFeRD 2, XRechnung, ISDOC.PDF). Limits from `reader.max_bytes` and `reader.max_container_bytes` |
+| `Martive\EInvoice\Validation\Validator` | `Validator::default()` (or `en16931()`), plus the sanity rules if enabled, your rule sets and your country profiles |
+| `Martive\EInvoice\Country\CountryProfiles` | The registry the validator uses: the library's profiles plus yours |
+| `Martive\EInvoice\Writer\InvoiceWriter` | Writes UBL 2.1 Invoice / CreditNote |
+| `Martive\EInvoiceLaravel\Sapi\SapiClientFactory` | Builds SAPI-SK clients at runtime (multi-tenant) |
+| `Martive\EInvoiceLaravel\Sapi\SapiClients` | The SAPI-SK clients of the configuration, by name |
+| `Martive\EInvoice\Country\Sk\Sapi\SapiClient` | The default configured client |
+| `Martive\EInvoice\Country\Sk\Sapi\TokenStore` | Where SAPI-SK access tokens are kept (in memory, or in a cache store) |
+
+`InvoiceBuilder` and `FormatSniffer` are static entry points of the core library and need no binding: use them directly. There is no facade; inject the classes.
+
+### Read
+
+```php
+use Martive\EInvoice\Exception\EInvoiceException;
+use Martive\EInvoice\Reader\InvoiceReader;
+
+final class ReceivedInvoiceImporter
+{
+    public function __construct(
+        private readonly InvoiceReader $reader,
+    ) {}
+
+    public function import(string $bytes): void
+    {
+        try {
+            $result = $this->reader->read($bytes);
+        } catch (EInvoiceException $e) {
+            // UnsafeXmlException, MalformedXmlException,
+            // UnsupportedDocumentException or InvalidValueException.
+            return;
+        }
+
+        $result->format;                   // Format::UblInvoice, Cii, Isdoc, ...
+        $result->container;                // Container::Pdf or Isdocx when the XML came out of one, else null
+        $result->invoice->number;          // "FV-2026/000123"
+        $result->invoice->totals->payable; // Brick\Math\BigDecimal, never a float
+    }
+}
+```
+
+To decide cheaply whether an upload is worth reading, `Martive\EInvoice\Reader\FormatSniffer::sniff($firstBytes)` and `::container($firstBytes)` look at the first bytes only.
+
+### Validate
+
+```php
+use Martive\EInvoice\Validation\Validator;
+
+public function __construct(private readonly Validator $validator) {}
+
+$report = $this->validator->validate($invoice);
+$report->isValid();   // false when any finding is fatal
+$report->fatals();    // list<Finding>: ruleId, severity, message, term, location
+$report->warnings();
+```
+
+By default this is the library's `Validator::default()`: the EN 16931 rules, the Peppol BIS Billing 3.0 rules, and the rules of the seller's country (BT-40) when a profile exists for it. With `validation.preset` set to `en16931` it is `Validator::en16931()`: EN 16931 only, no Peppol and no country rules. `validation.sanity_rules` adds the library's own plausibility checks (`MRT-…`, warnings only).
+
+**Your own rules.** List classes implementing `Martive\EInvoice\Validation\RuleSet` in `validation.rule_sets`. They are resolved from the container (so they can have dependencies) and run for every invoice:
+
+```php
+// config/einvoice.php
+'validation' => [
+    'rule_sets' => [App\EInvoice\OurRules::class],
+],
+```
+
+```php
+namespace App\EInvoice;
+
+use Martive\EInvoice\Model\Invoice;
+use Martive\EInvoice\Validation\{Finding, RuleSet};
+
+final readonly class OurRules implements RuleSet
+{
+    public function id(): string
+    {
+        return 'our-rules';
+    }
+
+    public function validate(Invoice $invoice): iterable
+    {
+        if ($invoice->buyerReference === null) {
+            yield Finding::warning('OUR-001', 'Our customers always send a buyer reference (BT-10).', 'BT-10');
+        }
+    }
+}
+```
+
+**Your own country.** List classes implementing `Martive\EInvoice\Country\CountryProfile` in `validation.country_profiles`. They are registered in `CountryProfiles` with `CountryProfiles::with()`, after the library's built-in profiles: a profile's rules run for invoices whose seller is in its country, and a profile for a country that already has one (e.g. `SK`) replaces it. Do not also list the profile's rule set in `rule_sets`, or it runs for every invoice. How to write a profile is in the [core README](https://github.com/martivesro/einvoice#how-to-add-a-country).
+
+**From another package.** A package can add rule sets and profiles without touching the application's configuration, by tagging its bindings in a service provider. Tagged ones come after the configured ones:
+
+```php
+use Martive\EInvoiceLaravel\EInvoiceServiceProvider;
+
+$this->app->tag([OurRules::class], EInvoiceServiceProvider::RULE_SET_TAG);          // "einvoice.rule_set"
+$this->app->tag([CzechProfile::class], EInvoiceServiceProvider::COUNTRY_PROFILE_TAG); // "einvoice.country_profile"
+```
+
+### Write
+
+```php
+use Martive\EInvoice\Writer\InvoiceWriter;
+
+$xml = $this->writer->write($invoice); // UBL Invoice, or CreditNote for a credit note
+```
+
+Validate before writing: the writer writes the model as it is and throws `UnwritableInvoiceException` instead of dropping a term UBL has no place for. Build invoices with the core's `Martive\EInvoice\Builder\InvoiceBuilder` (see the [core README](https://github.com/martivesro/einvoice#build-an-invoice)). `writer.pretty_print` indents the output.
+
+> Written documents are checked by the library's own validator and, in the core's test suite, against the OASIS UBL 2.1 XSD. They have not been sent through a real provider yet.
+
+## Validation rule
+
+`Martive\EInvoiceLaravel\Rules\EInvoice` checks that a value is an e-invoice the library can read. It works on an uploaded file (any `\SplFileInfo`) and on a string of bytes:
+
+```php
+use Martive\EInvoiceLaravel\Rules\EInvoice;
+
+$request->validate([
+    'invoice' => ['required', 'file', 'max:20480', new EInvoice()],            // readable
+    'xml'     => ['nullable', 'string', new EInvoice(validate: true)],          // readable and no fatal finding
+    'upload'  => ['required', 'file', EInvoice::valid(maxFindings: 10)],       // the same, shorter
+]);
+```
+
+| Argument | Default | |
+|---|---|---|
+| `validate` | `false` | `false`: the value must be a readable e-invoice. `true`: also run the container's `Validator`; every fatal finding is one error message (warnings never are) |
+| `maxFindings` | `20` | At most this many finding messages, then one that counts the rest |
+
+One message per problem, each a translation key under `einvoice::validation`:
+
+| Key | English message |
+|---|---|
+| `unreadable_file` | The :attribute could not be read. |
+| `unsafe` | The :attribute was refused: it is too large or could be an attack. (`UnsafeXmlException`, or a file over the reader's limits, refused before reading it) |
+| `malformed` | The :attribute is not well-formed XML, and not a PDF or ISDOCX holding an e-invoice. (`MalformedXmlException`) |
+| `unsupported` | The :attribute is not an e-invoice in a supported format. (`UnsupportedDocumentException`) |
+| `invalid_value` | The :attribute holds an amount or a date that cannot be read. (`InvalidValueException`) |
+| `finding` | The :attribute breaks rule :rule: :message (also `:term`, `:location`) |
+| `more_findings` | The :attribute breaks :count more rules. (pluralised) |
+| `type` | The :attribute must be a file or a string. |
+
+English and Slovak are included; publish the translations to change them or add a language. The finding text (`:message`) comes from the library and is in English. `null` and `''` pass (add `required`). Messages never contain a file path or a library exception message: an uploaded file's path is the server's temporary file.
+
+## Artisan
+
+```console
+$ php artisan einvoice:inspect storage/invoices/FV-2026-000123.xml
+ ------------------- --------------------------
+  Format              ubl_invoice
+  Number              FV-2026/000123
+  Type code           380
+  Issue date          2027-01-15
+  Due date            2027-01-29
+  Seller              Vzorový dodávateľ s.r.o.
+  Buyer               Vzorový odberateľ a.s.
+  Currency            EUR
+  Total without VAT   730.00
+  VAT                 135.50
+  Total with VAT      865.50
+  Amount due          765.50
+  Lines               2
+  Attachments         1
+ ------------------- --------------------------
+```
+
+For a PDF or ISDOCX a `Container` row follows `Format`. `--validate` adds the findings of the container's `Validator`, grouped by severity:
+
+```console
+$ php artisan einvoice:inspect invoice.xml --validate
+ ...
+Fatal (2)
+---------
+
+ * [BR-CO-15] The invoice total with VAT (BT-112) is 865.51, but total without VAT (BT-109) 730.00 + VAT (BT-110) 135.50 = 865.50.
+ * [BR-CO-16] The amount due for payment (BT-115) is 765.50, but total with VAT (BT-112) 865.51 - paid (BT-113) 100.00 + rounding (BT-114) 0 = 765.51.
+
+ [ERROR] Invalid: 2 fatal finding(s).
+```
+
+`--format=json` prints the same as JSON (snake_case keys, amounts as exact decimal strings, `validation` with `valid`, `fatal_count`, `warning_count` and `findings` when `--validate` is given; `{"error": "..."}` when the file cannot be read).
+
+Exit code 1 when the file cannot be read, or with `--validate` when any finding is fatal; warnings alone exit 0. An unknown `--format` exits 2.
+
+## SAPI-SK (Slovak Peppol providers)
+
+> **Status: built from the public specification only.** The core's client implements SAPI-SK 1.0.0 as published in the official OpenAPI document. It is tested only against a fake HTTP client, in the core and in this package. **It has not been run against any real provider.** Reports from real use are welcome.
+
+SAPI-SK is the Slovak standard API between business software and a Peppol provider.
+
+### Many companies, credentials in your database: `SapiClientFactory`
+
+This is the main way to use SAPI-SK in an application that serves several customers, each with its own provider credentials. Configuration cannot hold those, so build a client when you need one:
+
+```php
+use App\Models\Company;
+use Martive\EInvoice\Country\Sk\Sapi\{ClientCredentials, ReceivedDocumentStatus, SapiOptions};
+use Martive\EInvoiceLaravel\Sapi\SapiClientFactory;
+
+final class PollInbox implements ShouldQueue
+{
+    public function __construct(private readonly Company $company) {}
+
+    public function handle(SapiClientFactory $sapi): void
+    {
+        $client = $sapi->create(
+            $this->company->sapi_base_url,                    // e.g. "https://provider.example/sapi"
+            new ClientCredentials($this->company->sapi_client_id, $this->company->sapi_client_secret), // an encrypted cast
+            $this->company->dic,                              // "2021234567", "0245:2021234567" or a ParticipantId
+            new SapiOptions(extraHeaders: ['X-Tenant' => $this->company->sapi_tenant]), // optional
+        );
+
+        foreach ($client->listReceived(ReceivedDocumentStatus::Received) as $summary) {
+            $document = $client->fetchDocument($summary->documentId);
+            // ... store $document->payload safely, then:
+            $client->acknowledge($summary->documentId);
+        }
+    }
+}
+```
+
+Keep the client secret encrypted at rest, for example with the `encrypted` Eloquent cast. The factory takes the HTTP client, the factories, the clock and the token store from the container (see below). Every client it builds shares one token store, so clients for the same provider account reuse one access token. `ClientCredentials` hides the secret from `var_dump()` and exceptions never contain it.
+
+**Reading does not acknowledge.** Listing and fetching leave a document untouched; only `acknowledge()` tells the provider it was handed over. Acknowledge after storing it. Sending, errors and the rest of the client are described in the [core README](https://github.com/martivesro/einvoice#fetch-received-invoices-sapi-sk).
+
+### One company, credentials in the environment
+
+The published `config/einvoice.php` reads the default client from the environment:
+
+```dotenv
+EINVOICE_SAPI_BASE_URL=https://provider.example/sapi
+EINVOICE_SAPI_CLIENT_ID=...
+EINVOICE_SAPI_CLIENT_SECRET=...
+EINVOICE_SAPI_PARTICIPANT_ID=0245:2021234567
+```
+
+```php
+use Martive\EInvoice\Country\Sk\Sapi\SapiClient;
+
+public function __construct(private readonly SapiClient $sapi) {}
+```
+
+Never write the secret into `config/einvoice.php` or commit it in `.env`. Note that `php artisan config:cache` writes the resolved configuration, secret included, into `bootstrap/cache/config.php`: that file must be as private as `.env`.
+
+Several fixed companies get named clients under `sapi.clients`. Inject one with the `#[Sapi]` attribute, like Laravel's own `#[Cache('redis')]`, or ask `SapiClients` for it:
+
+```php
+// config/einvoice.php
+'sapi' => [
+    'clients' => [
+        'default' => [/* as published */],
+        'acme' => [
+            'base_url' => env('ACME_SAPI_BASE_URL'),
+            'client_id' => env('ACME_SAPI_CLIENT_ID'),
+            'client_secret' => env('ACME_SAPI_CLIENT_SECRET'),
+            'participant_id' => '2029876541',
+            'extra_headers' => ['X-Tenant' => 'acme'],
+        ],
+    ],
+],
+```
+
+```php
+use Martive\EInvoice\Country\Sk\Sapi\SapiClient;
+use Martive\EInvoiceLaravel\Attributes\Sapi;
+use Martive\EInvoiceLaravel\Sapi\SapiClients;
+
+public function __construct(#[Sapi('acme')] private readonly SapiClient $acme) {}
+
+$client = app(SapiClients::class)->client('acme');
+```
+
+`sapi.default` names the client injected as `SapiClient` (`default` unless `EINVOICE_SAPI_CLIENT` says otherwise). A client is built when first used and then reused. It needs all of `base_url`, `client_id`, `client_secret` and `participant_id`; with some missing it throws a `ConfigurationException` naming them, and a wrong `participant_id` throws the core's `InvalidArgumentException`. Every other key is optional: `token_endpoint`, `scope`, `extra_headers`, `token_refresh_margin_seconds`, `max_document_bytes`, `max_response_bytes` and `allow_insecure_http` are the `SapiOptions` of the core.
+
+### HTTP services and token store
+
+The client speaks PSR-18 and PSR-17. For each service, in this order:
+
+1. the container binding named in `sapi.http_client`, `sapi.request_factory`, `sapi.stream_factory` or `sapi.clock`;
+2. the binding of `Psr\Http\Client\ClientInterface`, `Psr\Http\Message\RequestFactoryInterface`, `StreamFactoryInterface` or `Psr\Clock\ClockInterface`, if the application or a package bound one;
+3. Guzzle: `GuzzleHttp\Client` (with a 30 second timeout) and `GuzzleHttp\Psr7\HttpFactory`; for the factories also the PSR-18 client itself when it is one. The clock falls back to the system clock.
+
+If none is usable, using a client or the factory throws a `ConfigurationException` that says what to install or bind. An application that uses neither needs no HTTP client at all. A named client can set any of these keys, and `token_store`, for itself.
+
+**Sharing tokens between processes.** By default (`sapi.token_store` = `memory`) tokens live in memory, per PHP process, so every queue worker and every web request fetches its own; providers rate-limit the token endpoint. Set it to `cache` to keep them in a Laravel cache store instead:
+
+```php
+// config/cache.php: a store only this application reads
+'stores' => [
+    'sapi_tokens' => ['driver' => 'redis', 'connection' => 'cache'],
+],
+
+// config/einvoice.php
+'sapi' => [
+    'token_store' => 'cache',
+    'token_cache' => ['store' => 'sapi_tokens', 'prefix' => 'einvoice.sapi_token.'],
+],
+```
+
+`Martive\EInvoiceLaravel\Sapi\CacheTokenStore` does the work; `sapi.token_store` also takes the name of your own binding implementing `TokenStore`.
+
+**An access token is a credential.** Whoever reads it can act as your company at the provider until it expires. Use a cache store only your application reads, not a Redis or Memcached shared with other applications, and do not use the `file` store where others can read the files. Each entry expires with its token; the keys come from the token URL, client id and scope, never from the secret.
+
+## Configuration reference
+
+All optional. `config/einvoice.php` as published, comments shortened:
+
+```php
+return [
+    'reader' => [
+        'max_bytes' => 20 * 1024 * 1024,           // largest XML document the reader accepts
+        'max_container_bytes' => 50 * 1024 * 1024, // largest PDF or ISDOCX; the XML inside is held to max_bytes
+    ],
+    'writer' => [
+        'pretty_print' => false,
+    ],
+    'validation' => [
+        'preset' => 'peppol',            // "peppol": Validator::default(); "en16931": Validator::en16931()
+        'sanity_rules' => false,         // add Extra\SanityRules (MRT-…, warnings)
+        'sanity_max_days_ahead' => 7,    // MRT-001: how far in the future an issue date may lie
+        'rule_sets' => [],               // RuleSet classes, run for every invoice
+        'country_profiles' => [],        // CountryProfile classes
+    ],
+    'sapi' => [
+        'default' => env('EINVOICE_SAPI_CLIENT', 'default'),
+        'http_client' => null,           // binding names; null: the interface's binding, else Guzzle
+        'request_factory' => null,
+        'stream_factory' => null,
+        'clock' => null,                 // null: the interface's binding, else the system clock
+        'token_store' => env('EINVOICE_SAPI_TOKEN_STORE', 'memory'), // "memory", "cache" or a binding
+        'token_cache' => [
+            'store' => env('EINVOICE_SAPI_TOKEN_CACHE_STORE'),        // null: the default cache store
+            'prefix' => 'einvoice.sapi_token.',
+        ],
+        'clients' => [
+            'default' => [
+                'base_url' => env('EINVOICE_SAPI_BASE_URL'),
+                'client_id' => env('EINVOICE_SAPI_CLIENT_ID'),
+                'client_secret' => env('EINVOICE_SAPI_CLIENT_SECRET'),
+                'participant_id' => env('EINVOICE_SAPI_PARTICIPANT_ID'),
+                // optional: token_endpoint ('/auth/token'), scope, extra_headers,
+                // token_refresh_margin_seconds (60), max_document_bytes,
+                // max_response_bytes, allow_insecure_http (false, only for a local mock),
+                // and http_client, request_factory, stream_factory, clock, token_store
+            ],
+        ],
+    ],
+];
+```
+
+Laravel merges a published file with the package's at the top level only; a nested key you delete takes the default shown here. A value of the wrong type throws a `ConfigurationException` naming the key.
+
+## Supported versions
+
+| | Versions |
+|---|---|
+| PHP | 8.2 to 8.5 |
+| Laravel | 12.x, 13.x (13.x needs PHP 8.3 or newer) |
+
+Laravel 13 additionally needs a release of martive/einvoice that allows brick/math 0.14 (Laravel 13 requires it; martive/einvoice 0.1.0 allows 0.12 only). Until then Composer installs this package with Laravel 12 only. Laravel 11 is not supported: its security support ended in March 2026.
+
+CI runs the tests on every supported PHP and Laravel combination, plus a run with the lowest allowed dependencies.
 
 ## Licence
 
