@@ -31,13 +31,6 @@
         "guzzlehttp/guzzle": "PSR-18 client for the SAPI-SK client (laravel/framework already requires it)",
         "guzzlehttp/psr7": "PSR-17 factories for the SAPI-SK client (laravel/framework already requires it)"
     },
-    "repositories": [
-        {
-            "type": "path",
-            "url": "../einvoice",
-            "options": {"versions": {"martive/einvoice": "0.1.0"}}
-        }
-    ],
     "autoload": {
         "psr-4": {"Martive\\EInvoiceLaravel\\": "src/"}
     },

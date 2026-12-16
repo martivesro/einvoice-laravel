@@ -43,7 +43,9 @@ return [
         'sanity_max_days_ahead' => 7,
 
         // Your own rule sets (classes implementing Martive\EInvoice\Validation\RuleSet),
-        // run for every invoice. Resolved from the container.
+        // run for every invoice. Resolved from the container. A country's
+        // rule set (Martive\EInvoice\Country\CountryRuleSet) is skipped here:
+        // its profile runs it.
         'rule_sets' => [
             // App\EInvoice\OurRules::class,
         ],

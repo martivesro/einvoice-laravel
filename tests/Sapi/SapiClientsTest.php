@@ -218,7 +218,7 @@ final class SapiClientsTest extends SapiTestCase
         $this->configure(['sapi.clients.default' => [...self::defaultClient(), 'participant_id' => '0088:123']]);
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('"0088:123" is neither');
+        $this->expectExceptionMessage('"0088:123" is not a Slovak Peppol participant');
         $this->service(SapiClient::class);
     }
 

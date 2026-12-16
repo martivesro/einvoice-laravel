@@ -12,9 +12,11 @@ use Martive\EInvoiceLaravel\ConfigurationException;
 use Martive\EInvoiceLaravel\EInvoiceServiceProvider;
 use Martive\EInvoiceLaravel\Tests\App\ExtraRules;
 use Martive\EInvoiceLaravel\Tests\App\TestCzechProfile;
+use Martive\EInvoiceLaravel\Tests\App\TestCzechRules;
 use Martive\EInvoiceLaravel\Tests\App\TestSlovakProfile;
 use Martive\EInvoiceLaravel\Tests\App\TestSlovakRules;
 use Martive\EInvoiceLaravel\Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class ValidatorServiceTest extends TestCase
 {
@@ -107,6 +109,27 @@ final class ValidatorServiceTest extends TestCase
         self::assertInstanceOf(TestSlovakProfile::class, $this->service(CountryProfiles::class)->for('SK'));
         self::assertCount(1, $report->forRule('APP-SK-001'));
         self::assertNotContains(TestSlovakRules::class, \array_map(static fn(RuleSet $set): string => $set::class, $this->validator()->ruleSets()));
+    }
+
+    public static function presets(): \Generator
+    {
+        yield 'peppol' => ['peppol'];
+        yield 'en16931' => ['en16931'];
+    }
+
+    #[DataProvider('presets')]
+    public function testACountryRuleSetIsNeverAppendedOnItsOwn(string $preset): void
+    {
+        // Listed or tagged by mistake: appended, it would run for every invoice.
+        $this->configure(['validation.preset' => $preset, 'validation.rule_sets' => [TestSlovakRules::class, ExtraRules::class]]);
+        $app = $this->app ?? throw new \LogicException('No application.');
+        $app->tag([TestCzechRules::class], EInvoiceServiceProvider::RULE_SET_TAG);
+
+        $report = $this->validator()->validate($this->invoice('invoice.xml'));
+
+        self::assertFalse($report->hasRule('APP-SK-001'));
+        self::assertFalse($report->hasRule('APP-CZ-001'));
+        self::assertTrue($report->hasRule('APP-002'));
     }
 
     public function testAClassThatIsNoRuleSetIsRejected(): void

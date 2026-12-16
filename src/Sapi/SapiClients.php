@@ -105,7 +105,7 @@ final class SapiClients
             $client->nullableString('scope'),
             $client->stringMap('extra_headers'),
             $client->int('token_refresh_margin_seconds', 60, 0),
-            $client->int('max_document_bytes', (new SapiOptions())->maxDocumentBytes, 1),
+            $client->int('max_document_bytes', SapiOptions::DEFAULT_MAX_DOCUMENT_BYTES, 1),
             $client->int('max_response_bytes', SapiOptions::DEFAULT_MAX_RESPONSE_BYTES, 1),
             $client->bool('allow_insecure_http', false),
         );

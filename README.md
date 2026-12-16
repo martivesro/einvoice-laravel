@@ -1,5 +1,10 @@
 # einvoice-laravel
 
+[![CI](https://github.com/martivesro/einvoice-laravel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/martivesro/einvoice-laravel/actions/workflows/ci.yml)
+[![Latest version](https://img.shields.io/packagist/v/martive/einvoice-laravel)](https://packagist.org/packages/martive/einvoice-laravel)
+[![PHP version](https://img.shields.io/packagist/dependency-v/martive/einvoice-laravel/php)](https://packagist.org/packages/martive/einvoice-laravel)
+[![Downloads](https://img.shields.io/packagist/dt/martive/einvoice-laravel)](https://packagist.org/packages/martive/einvoice-laravel)
+
 Laravel bridge for [martive/einvoice](https://github.com/martivesro/einvoice): read, validate and write European e-invoices (EN 16931 / Peppol BIS Billing 3.0) through the service container, check uploads with a validation rule, inspect files with Artisan, and exchange documents with Slovak Peppol providers through SAPI-SK.
 
 > **Status: early.** The core library is pre-1.0 and its API can still change; this package follows it. Everything below is tested, with the limits stated in each section: validation is the library's own implementation of the published rules (not the official Schematron), and the SAPI-SK client has **never been run against a real provider**.
@@ -11,6 +16,8 @@ Symfony users have [martive/einvoice-symfony](https://github.com/martivesro/einv
 ```bash
 composer require martive/einvoice-laravel
 ```
+
+It installs the core library, [martive/einvoice](https://packagist.org/packages/martive/einvoice) `^0.1`, with it.
 
 Package discovery registers `Martive\EInvoiceLaravel\EInvoiceServiceProvider`. Publish the configuration and, to change the messages, the translations:
 
@@ -116,7 +123,7 @@ final readonly class OurRules implements RuleSet
 }
 ```
 
-**Your own country.** List classes implementing `Martive\EInvoice\Country\CountryProfile` in `validation.country_profiles`. They are registered in `CountryProfiles` with `CountryProfiles::with()`, after the library's built-in profiles: a profile's rules run for invoices whose seller is in its country, and a profile for a country that already has one (e.g. `SK`) replaces it. Do not also list the profile's rule set in `rule_sets`, or it runs for every invoice. How to write a profile is in the [core README](https://github.com/martivesro/einvoice#how-to-add-a-country).
+**Your own country.** List classes implementing `Martive\EInvoice\Country\CountryProfile` in `validation.country_profiles`. They are registered in `CountryProfiles` with `CountryProfiles::withAll()`, after the library's built-in profiles: a profile's rules run for invoices whose seller is in its country, and a profile for a country that already has one (e.g. `SK`) replaces it. A profile's rule set implements `Martive\EInvoice\Country\CountryRuleSet` (a `RuleSet` that marks it as belonging to a profile) and needs no entry in `rule_sets`: a rule set for which the core's `CountryRules::isCountryOnly()` is true is never appended to the validator, from `rule_sets` or from a tag, because it would run for every invoice. A country rule set that implements plain `RuleSet` is not recognised: do not list it in `rule_sets`. How to write a profile is in the [core README](https://github.com/martivesro/einvoice#how-to-add-a-country).
 
 **From another package.** A package can add rule sets and profiles without touching the application's configuration, by tagging its bindings in a service provider. Tagged ones come after the configured ones:
 
@@ -250,7 +257,7 @@ final class PollInbox implements ShouldQueue
 }
 ```
 
-Keep the client secret encrypted at rest, for example with the `encrypted` Eloquent cast. The factory takes the HTTP client, the factories, the clock and the token store from the container (see below). Every client it builds shares one token store, so clients for the same provider account reuse one access token. `ClientCredentials` hides the secret from `var_dump()` and exceptions never contain it.
+Keep the client secret encrypted at rest, for example with the `encrypted` Eloquent cast. The package's `SapiClientFactory` is a container binding around the core's `Martive\EInvoice\Country\Sk\Sapi\SapiClientFactory`, with the same `create()`, `createWithSecret()` and `tokenStore()`. It takes the HTTP client, the factories, the clock and the token store from the container (see below). Every client it builds shares one token store, so clients for the same provider account reuse one access token. `ClientCredentials` hides the secret from `var_dump()` and exceptions never contain it.
 
 **Reading does not acknowledge.** Listing and fetching leave a document untouched; only `acknowledge()` tells the provider it was handed over. Acknowledge after storing it. Sending, errors and the rest of the client are described in the [core README](https://github.com/martivesro/einvoice#fetch-received-invoices-sapi-sk).
 

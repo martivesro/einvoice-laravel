@@ -97,6 +97,23 @@ final class SapiClientFactoryTest extends SapiTestCase
         SapiClientFactory::participant($value);
     }
 
+    public function testCreateWithSecretBuildsTheSameClientAndSharesTheTokenStore(): void
+    {
+        [$factory, $http] = $this->factory();
+
+        $http->queue(self::token(), self::emptyList(), self::emptyList());
+        $factory->createWithSecret('https://ap.example/sapi', 'tenant-42', 'invented-tenant-secret', '2021234567')->listReceivedPage();
+        $factory->create('https://ap.example/sapi', new ClientCredentials('tenant-42', 'invented-tenant-secret'), '2021234567')->listReceivedPage();
+
+        self::assertSame(3, $http->requestCount(), 'The second client reuses the token of the first.');
+        self::assertTokenRequest($http->request(0), 'https://ap.example/sapi/auth/token', [
+            'grant_type' => 'client_credentials',
+            'client_id' => 'tenant-42',
+            'client_secret' => 'invented-tenant-secret',
+        ]);
+        self::assertSame($this->service(TokenStore::class), $factory->tokenStore(), 'The container\'s TokenStore.');
+    }
+
     public function testWithTheCacheTokenStoreANewFactoryReusesTheToken(): void
     {
         $this->configure(['sapi.token_store' => 'cache', 'sapi.token_cache.store' => 'array']);

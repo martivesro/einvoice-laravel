@@ -6,6 +6,7 @@ namespace Martive\EInvoiceLaravel\Validation;
 
 use Martive\EInvoice\Country\CountryProfile;
 use Martive\EInvoice\Country\CountryProfiles;
+use Martive\EInvoice\Validation\CountryRules;
 use Martive\EInvoice\Validation\RuleSet;
 use Martive\EInvoice\Validation\Validator;
 use Martive\EInvoiceLaravel\ConfigurationException;
@@ -23,26 +24,28 @@ final class ValidatorFactory
 
     /**
      * The library's built-in profiles, then the given ones in order. A
-     * profile for a country that already has one replaces it, exactly as
-     * CountryProfiles::with() does.
+     * profile for a country that already has one replaces it, as
+     * CountryProfiles::withAll() does.
      *
      * @param iterable<mixed> $profiles
      */
     public static function countryProfiles(iterable $profiles): CountryProfiles
     {
-        $registry = CountryProfiles::builtIn();
+        $checked = [];
         foreach ($profiles as $profile) {
             if (!$profile instanceof CountryProfile) {
                 throw new ConfigurationException(\sprintf('A country profile must implement %s, %s given.', CountryProfile::class, \get_debug_type($profile)));
             }
-            $registry = $registry->with($profile);
+            $checked[] = $profile;
         }
 
-        return $registry;
+        return CountryProfiles::builtIn()->withAll($checked);
     }
 
     /**
-     * @param iterable<mixed> $extraRuleSets appended after the preset and the sanity rules
+     * @param iterable<mixed> $extraRuleSets appended after the preset and the sanity rules, except
+     *                                     a country's rule set (CountryRules::isCountryOnly()):
+     *                                     its profile runs it, appended it would run for every invoice
      */
     public static function validator(
         string $preset,
@@ -69,7 +72,9 @@ final class ValidatorFactory
             if (!$ruleSet instanceof RuleSet) {
                 throw new ConfigurationException(\sprintf('A rule set must implement %s, %s given.', RuleSet::class, \get_debug_type($ruleSet)));
             }
-            $extra[] = $ruleSet;
+            if (!CountryRules::isCountryOnly($ruleSet)) {
+                $extra[] = $ruleSet;
+            }
         }
 
         return $validator->with(...$extra);
