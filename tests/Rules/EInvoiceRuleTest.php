@@ -166,6 +166,45 @@ final class EInvoiceRuleTest extends TestCase
         self::assertMatchesRegularExpression('/^Elektronická faktúra invoice porušuje ešte \d+ pravidi?(el|lá|lo)\.$/', $errors[1]);
     }
 
+    public function testFindingsAreInTheApplicationLocale(): void
+    {
+        \app()->setLocale('sk');
+
+        $errors = $this->errors(self::fixture('invoice-wrong-total.xml'), new EInvoice(validate: true));
+
+        \sort($errors);
+        self::assertStringStartsWith('Elektronická faktúra invoice porušuje pravidlo BR-CO-15: Celková suma faktúry s DPH (BT-112)', $errors[0]);
+    }
+
+    public function testFindingsInEnglishWhenTheLocaleHasNoCatalogue(): void
+    {
+        \app()->setLocale('fr');
+
+        $errors = $this->errors(self::fixture('invoice-wrong-total.xml'), new EInvoice(validate: true));
+
+        \sort($errors);
+        // The rule's own wrapper is English too: there is no lang/fr.
+        self::assertStringStartsWith('The invoice breaks rule BR-CO-15: The invoice total with VAT (BT-112) is 865.51', $errors[0]);
+    }
+
+    public function testTheLocaleArgumentOverridesTheApplicationLocale(): void
+    {
+        $errors = $this->errors(self::fixture('invoice-wrong-total.xml'), EInvoice::valid(locale: 'sk'));
+
+        \sort($errors);
+        self::assertStringStartsWith('The invoice breaks rule BR-CO-15: Celková suma faktúry s DPH (BT-112)', $errors[0]);
+    }
+
+    public function testCataloguesFromTheConfigurationAreUsed(): void
+    {
+        $this->configure(['messages.catalogues' => [__DIR__ . '/../Fixtures/messages']]);
+        \app()->setLocale('sk');
+
+        $errors = $this->errors(self::fixture('invoice-wrong-total.xml'), new EInvoice(validate: true));
+
+        self::assertContains('Elektronická faktúra invoice porušuje pravidlo BR-CO-15: Súčet nesedí.', $errors);
+    }
+
     public function testSlovakPluralForms(): void
     {
         \app()->setLocale('sk');

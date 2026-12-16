@@ -181,7 +181,65 @@ final class InspectCommandTest extends TestCase
             'message' => 'The invoice total with VAT (BT-112) is 865.51, but total without VAT (BT-109) 730.00 + VAT (BT-110) 135.50 = 865.50.',
             'term' => 'BT-112',
             'location' => null,
+            'message_key' => 'BR-CO-15',
         ], $validation['findings']);
+    }
+
+    public function testTheLocaleOptionTranslatesTheFindings(): void
+    {
+        $tester = $this->tester();
+
+        $tester->execute(['file' => self::fixturePath('invoice-wrong-total.xml'), '--format' => 'json', '--validate' => true, '--locale' => 'sk']);
+
+        $finding = self::finding($tester, 'BR-CO-15');
+        self::assertIsString($finding['message']);
+        self::assertStringStartsWith('Celková suma faktúry s DPH (BT-112)', $finding['message']);
+        self::assertSame('BR-CO-15', $finding['message_key'], 'The key does not depend on the locale.');
+    }
+
+    public function testTheApplicationLocaleIsTheDefault(): void
+    {
+        $this->app?->setLocale('sk');
+        $tester = $this->tester();
+
+        $tester->execute(['file' => self::fixturePath('invoice-wrong-total.xml'), '--validate' => true]);
+
+        self::assertStringContainsString('[BR-CO-15] Celková suma faktúry s DPH (BT-112)', self::unwrapped($tester));
+    }
+
+    public function testAnUnknownLocaleFallsBackToEnglish(): void
+    {
+        $tester = $this->tester();
+
+        $tester->execute(['file' => self::fixturePath('invoice-wrong-total.xml'), '--format' => 'json', '--validate' => true, '--locale' => 'fr']);
+
+        $message = self::finding($tester, 'BR-CO-15')['message'] ?? null;
+        self::assertIsString($message);
+        self::assertStringStartsWith('The invoice total with VAT (BT-112)', $message);
+    }
+
+    public function testAMalformedLocaleIsAUsageError(): void
+    {
+        $tester = $this->tester();
+
+        $status = $tester->execute(['file' => self::fixturePath('invoice.xml'), '--locale' => '../../etc']);
+
+        self::assertSame(Command::INVALID, $status);
+        self::assertStringContainsString('The locale must be a language code', self::unwrapped($tester));
+    }
+
+    /** @return array<array-key, mixed> */
+    private static function finding(CommandTester $tester, string $ruleId): array
+    {
+        $validation = self::decode($tester)['validation'] ?? null;
+        self::assertIsArray($validation);
+        self::assertIsArray($validation['findings'] ?? null);
+        foreach ($validation['findings'] as $finding) {
+            if (\is_array($finding) && ($finding['rule_id'] ?? null) === $ruleId) {
+                return $finding;
+            }
+        }
+        self::fail(\sprintf('No finding %s.', $ruleId));
     }
 
     public function testJsonOnAValidInvoiceSucceeds(): void

@@ -10,29 +10,43 @@ use Illuminate\Support\ServiceProvider;
 use Martive\EInvoice\Country\CountryProfiles;
 use Martive\EInvoice\Country\Sk\Sapi\SapiClient;
 use Martive\EInvoice\Country\Sk\Sapi\TokenStore;
+use Martive\EInvoice\Peppol\Lookup\ParticipantLookup;
 use Martive\EInvoice\Reader\InvoiceReader;
 use Martive\EInvoice\Reader\Pdf\EmbeddedXmlExtractor;
+use Martive\EInvoice\Render\HtmlRenderer;
 use Martive\EInvoice\Validation\Extra\SanityRules;
+use Martive\EInvoice\Validation\Messages\Catalogue;
+use Martive\EInvoice\Validation\Messages\MessageTranslator;
 use Martive\EInvoice\Validation\Validator;
 use Martive\EInvoice\Writer\InvoiceWriter;
+use Martive\EInvoice\Writer\Pdf\FacturXWriter;
 use Martive\EInvoice\Xml\SafeXml;
 use Martive\EInvoiceLaravel\Console\InspectCommand;
+use Martive\EInvoiceLaravel\Peppol\ParticipantLookupFactory;
+use Martive\EInvoiceLaravel\Render\HtmlRendererFactory;
 use Martive\EInvoiceLaravel\Sapi\HttpServices;
 use Martive\EInvoiceLaravel\Sapi\SapiClientFactory;
 use Martive\EInvoiceLaravel\Sapi\SapiClients;
 use Martive\EInvoiceLaravel\Sapi\TokenStores;
+use Martive\EInvoiceLaravel\Support\CurrentLocale;
 use Martive\EInvoiceLaravel\Support\ReaderLimits;
 use Martive\EInvoiceLaravel\Support\Settings;
 use Martive\EInvoiceLaravel\Validation\ValidatorFactory;
+use Martive\EInvoiceLaravel\View\Invoice as InvoiceComponent;
+use Psr\Clock\ClockInterface;
 
 /**
  * Binds the library's services as singletons: InvoiceReader, Validator
- * (with CountryProfiles), InvoiceWriter, SapiClientFactory, SapiClients and
- * the default SapiClient, and the TokenStore they share; registers the
- * einvoice:inspect command, the configuration and the translations.
+ * (with CountryProfiles), MessageTranslator, InvoiceWriter, FacturXWriter,
+ * HtmlRendererFactory, ParticipantLookup, SapiClientFactory, SapiClients and
+ * the default SapiClient, and the TokenStore they share; HtmlRenderer for the
+ * current locale (not shared); registers the einvoice:inspect command, the
+ * <x-einvoice-invoice> Blade component, the configuration and the
+ * translations.
  *
- * Every binding is built when first used, so the SAPI-SK bindings need no
- * HTTP client until something asks for them.
+ * Every binding is built when first used, so the SAPI-SK and Peppol bindings
+ * need no HTTP client, and make no network call, until something asks for
+ * them.
  */
 final class EInvoiceServiceProvider extends ServiceProvider
 {
@@ -65,8 +79,41 @@ final class EInvoiceServiceProvider extends ServiceProvider
             return new InvoiceReader($limits->maxBytes, $limits->maxContainerBytes);
         });
 
-        $this->app->singleton(InvoiceWriter::class, static fn(Container $app): InvoiceWriter => new InvoiceWriter(
-            self::settings($app)->section('writer')->bool('pretty_print', false),
+        $this->app->singleton(InvoiceWriter::class, static function (Container $app): InvoiceWriter {
+            $writer = self::settings($app)->section('writer');
+
+            return new InvoiceWriter(
+                $writer->bool('pretty_print', false),
+                $writer->nullableString('cii_guideline_id'),
+            );
+        });
+
+        $this->app->singleton(FacturXWriter::class, static fn(Container $app): FacturXWriter => new FacturXWriter(
+            self::settings($app)->section('facturx')->bool('allow_non_pdf_a', false),
+            clock: $app->bound(ClockInterface::class) ? self::make($app, ClockInterface::class) : null,
+            maxPdfBytes: self::make($app, ReaderLimits::class)->maxContainerBytes,
+        ));
+
+        $this->app->singleton(MessageTranslator::class, static function (Container $app): MessageTranslator {
+            $translator = new MessageTranslator();
+            foreach (self::settings($app)->section('messages')->stringList('catalogues') as $directory) {
+                $translator = $translator->with(Catalogue::fromDirectory($directory));
+            }
+
+            return $translator;
+        });
+
+        $this->app->singleton(HtmlRendererFactory::class, static fn(Container $app): HtmlRendererFactory => new HtmlRendererFactory(
+            static fn(): string => CurrentLocale::of($app),
+            self::settings($app)->section('render')->nullableString('translations'),
+        ));
+
+        // Not shared: the locale can change between requests (Octane, queues).
+        $this->app->bind(HtmlRenderer::class, static fn(Container $app): HtmlRenderer => self::make($app, HtmlRendererFactory::class)->forLocale());
+
+        $this->app->singleton(ParticipantLookup::class, static fn(Container $app): ParticipantLookup => ParticipantLookupFactory::make(
+            $app,
+            self::settings($app)->section('peppol'),
         ));
 
         $this->app->singleton(CountryProfiles::class, static fn(Container $app): CountryProfiles => ValidatorFactory::countryProfiles([
@@ -124,6 +171,8 @@ final class EInvoiceServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadTranslationsFrom(self::LANG, 'einvoice');
+        // Registered once Blade is resolved, so an application without views is not affected.
+        $this->loadViewComponentsAs('einvoice', ['invoice' => InvoiceComponent::class]);
 
         if ($this->app->runningInConsole()) {
             $this->publishes([self::CONFIG => $this->app->configPath('einvoice.php')], 'einvoice-config');

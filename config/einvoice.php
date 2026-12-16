@@ -24,6 +24,49 @@ return [
     'writer' => [
         // Indent the XML it produces.
         'pretty_print' => false,
+        // The specification identifier (BT-24) written into CII
+        // (InvoiceWriter::write($invoice, Format::Cii)) in place of the
+        // invoice's own, e.g. a CIUS or Factur-X profile. null: the
+        // invoice's own, else EN 16931 ("urn:cen.eu:en16931:2017"). UBL is
+        // not affected.
+        'cii_guideline_id' => null,
+    ],
+
+    /*
+     * The FacturXWriter (experimental in the library: its API may change in
+     * a minor release). It turns a PDF/A into a Factur-X / ZUGFeRD hybrid.
+     * The largest PDF it accepts is reader.max_container_bytes.
+     */
+    'facturx' => [
+        // Write a hybrid from a PDF that is not PDF/A. The result is not a
+        // conformant Factur-X file.
+        'allow_non_pdf_a' => false,
+    ],
+
+    /*
+     * The MessageTranslator, which puts validation findings into the
+     * application's locale (the EInvoice rule and einvoice:inspect use it).
+     * Built in: English and Slovak for every rule, Danish and German for
+     * those countries' rules.
+     */
+    'messages' => [
+        // Directories of your own catalogues (one <locale>.php per language,
+        // returning rule key => template), added on top of the built-in
+        // ones; where both have a key, yours wins.
+        'catalogues' => [
+            // resource_path('einvoice/messages'),
+        ],
+    ],
+
+    /*
+     * The HTML view of an invoice (HtmlRendererFactory, HtmlRenderer and the
+     * <x-einvoice-invoice> Blade component). Built-in labels: en, sk; any
+     * other locale falls back to English.
+     */
+    'render' => [
+        // A directory of label files of your own (<locale>.php), searched
+        // before the built-in ones. null: the built-in ones only.
+        'translations' => null,
     ],
 
     /*
@@ -57,6 +100,59 @@ return [
         'country_profiles' => [
             // App\EInvoice\CzechProfile::class,
         ],
+    ],
+
+    /*
+     * The Peppol participant lookup (ParticipantLookup): SML over DNS, then
+     * the participant's SMP over HTTPS. Nothing is looked up until you call
+     * it.
+     */
+    'peppol' => [
+        // "production" or "test".
+        'network' => env('EINVOICE_PEPPOL_NETWORK', 'production'),
+
+        // "native": PHP's dns_get_record(). "doh": DNS over HTTPS through the
+        // HTTP client below (the resolver learns which participants you look up).
+        'dns' => env('EINVOICE_PEPPOL_DNS', 'native'),
+        // With "doh": the JSON endpoint, e.g. "https://dns.google/resolve".
+        'doh_endpoint' => 'https://cloudflare-dns.com/dns-query',
+        // With "doh": refuse answers without the DNSSEC "AD" flag.
+        'require_dnssec' => false,
+
+        // Paths of the PEM (or DER) files the SMP signing certificate must
+        // chain to: the Peppol root CA and the SMP CA of the network, from
+        // OpenPeppol. The library does not ship them. Empty: the signature
+        // is checked, but not who made it.
+        'trust_anchors' => [
+            // storage_path('peppol/root-g3.pem'),
+            // storage_path('peppol/smp-ca-g3.pem'),
+        ],
+        // Throw unless the signature chains to the trust anchors. Set it
+        // (with trust_anchors) when you act on the endpoint.
+        'require_trusted_signature' => false,
+
+        // Where answers are kept: "none", "memory" (per PHP process),
+        // "cache" (a Laravel cache store) or the name of a container binding
+        // implementing Martive\EInvoice\Peppol\Lookup\LookupCache.
+        'cache' => env('EINVOICE_PEPPOL_CACHE', 'none'),
+        // With "cache": a store from config/cache.php; null for the default store.
+        'cache_store' => env('EINVOICE_PEPPOL_CACHE_STORE'),
+        'cache_prefix' => 'einvoice.peppol.',
+        // How long answers are kept, in seconds.
+        'cache_ttl' => 3600,
+
+        // The largest SMP answer read, in bytes.
+        'max_response_bytes' => 5 * 1024 * 1024,
+        // A DNS zone of your own instead of the network's (a private test SML).
+        'sml_zone' => null,
+
+        // Container bindings, as for SAPI-SK below. null: the interface's
+        // binding, else Guzzle with redirects off and a 10-second timeout.
+        // A client of your own must not follow redirects: the lookup refuses
+        // SMP redirects, as the specification says.
+        'http_client' => null,      // Psr\Http\Client\ClientInterface
+        'request_factory' => null,  // Psr\Http\Message\RequestFactoryInterface
+        'clock' => null,            // Psr\Clock\ClockInterface
     ],
 
     /*
