@@ -1,15 +1,15 @@
 {
     "name": "martive/einvoice-laravel",
-    "description": "Laravel bridge for martive/einvoice: read, validate and write EN 16931 / Peppol e-invoices, and connect to Slovak SAPI-SK providers.",
+    "description": "Laravel bridge for martive/einvoice: read, validate and write EN 16931 / Peppol e-invoices (UBL, CII, Factur-X), look up Peppol participants, and connect to Slovak SAPI-SK providers.",
     "type": "library",
     "license": "MIT",
-    "keywords": ["e-invoice", "einvoice", "en16931", "peppol", "ubl", "efaktura", "laravel"],
+    "keywords": ["e-invoice", "einvoice", "en16931", "peppol", "ubl", "cii", "factur-x", "xrechnung", "efaktura", "laravel"],
     "authors": [
         {"name": "Martive s.r.o."}
     ],
     "require": {
         "php": ">=8.2",
-        "martive/einvoice": "^0.1",
+        "martive/einvoice": "^0.2",
         "illuminate/console": "^12.0 || ^13.0",
         "illuminate/container": "^12.0 || ^13.0",
         "illuminate/contracts": "^12.0 || ^13.0",
@@ -28,8 +28,10 @@
         "phpunit/phpunit": "^11.5"
     },
     "suggest": {
-        "guzzlehttp/guzzle": "PSR-18 client for the SAPI-SK client (laravel/framework already requires it)",
-        "guzzlehttp/psr7": "PSR-17 factories for the SAPI-SK client (laravel/framework already requires it)"
+        "guzzlehttp/guzzle": "PSR-18 client for the SAPI-SK client and the Peppol lookup (laravel/framework already requires it)",
+        "guzzlehttp/psr7": "PSR-17 factories for the SAPI-SK client and the Peppol lookup (laravel/framework already requires it)",
+        "illuminate/view": "The <x-einvoice-invoice> Blade component (laravel/framework already requires it)",
+        "ext-openssl": "Checks the signatures of Peppol SMP answers in the participant lookup"
     },
     "autoload": {
         "psr-4": {"Martive\\EInvoiceLaravel\\": "src/"}
@@ -46,7 +48,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "0.1.x-dev"
+            "dev-main": "0.2.x-dev"
         },
         "laravel": {
             "providers": [
