@@ -9,11 +9,15 @@ use Martive\EInvoice\Country\CountryProfiles;
 use Martive\EInvoice\Country\Sk\Sapi\InMemoryTokenStore;
 use Martive\EInvoice\Country\Sk\Sapi\TokenStore;
 use Martive\EInvoice\Exception\UnsafeXmlException;
+use Martive\EInvoice\Peppol\Lookup\ParticipantLookup;
 use Martive\EInvoice\Reader\InvoiceReader;
+use Martive\EInvoice\Validation\Messages\MessageTranslator;
 use Martive\EInvoice\Validation\Validator;
 use Martive\EInvoice\Writer\InvoiceWriter;
+use Martive\EInvoice\Writer\Pdf\FacturXWriter;
 use Martive\EInvoiceLaravel\ConfigurationException;
 use Martive\EInvoiceLaravel\EInvoiceServiceProvider;
+use Martive\EInvoiceLaravel\Render\HtmlRendererFactory;
 use Martive\EInvoiceLaravel\Sapi\SapiClientFactory;
 use Martive\EInvoiceLaravel\Sapi\SapiClients;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -30,6 +34,10 @@ final class ServiceProviderTest extends TestCase
         yield 'token store' => [TokenStore::class];
         yield 'SAPI-SK client factory' => [SapiClientFactory::class];
         yield 'SAPI-SK clients' => [SapiClients::class];
+        yield 'message translator' => [MessageTranslator::class];
+        yield 'Factur-X writer' => [FacturXWriter::class];
+        yield 'HTML renderer factory' => [HtmlRendererFactory::class];
+        yield 'Peppol participant lookup' => [ParticipantLookup::class];
     }
 
     /** @param class-string $class */

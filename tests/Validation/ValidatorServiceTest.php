@@ -26,7 +26,7 @@ final class ValidatorServiceTest extends TestCase
 
         self::assertTrue($report->isValid());
         self::assertSame(self::ids(Validator::default()), self::ids($this->validator()));
-        self::assertSame(['SK'], $this->service(CountryProfiles::class)->countryCodes());
+        self::assertSame(CountryProfiles::builtIn()->countryCodes(), $this->service(CountryProfiles::class)->countryCodes());
     }
 
     public function testFatalFindingsMakeTheReportInvalid(): void
@@ -86,7 +86,7 @@ final class ValidatorServiceTest extends TestCase
         $report = $this->validator()->validate($this->invoice('invoice.xml'));
 
         self::assertCount(1, $report->forRule('APP-002'));
-        self::assertSame(['SK', 'CZ'], $this->service(CountryProfiles::class)->countryCodes());
+        self::assertSame([...CountryProfiles::builtIn()->countryCodes(), 'CZ'], $this->service(CountryProfiles::class)->countryCodes());
         self::assertFalse($report->hasRule('APP-CZ-001'), 'Czech rules run for Czech sellers only.');
     }
 

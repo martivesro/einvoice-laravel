@@ -12,7 +12,9 @@ use Martive\EInvoice\Exception\InvalidValueException;
 use Martive\EInvoice\Exception\MalformedXmlException;
 use Martive\EInvoice\Exception\UnsafeXmlException;
 use Martive\EInvoice\Reader\InvoiceReader;
+use Martive\EInvoice\Validation\Messages\MessageTranslator;
 use Martive\EInvoice\Validation\Validator;
+use Martive\EInvoiceLaravel\Support\CurrentLocale;
 use Martive\EInvoiceLaravel\Support\ReaderLimits;
 
 /**
@@ -28,7 +30,10 @@ use Martive\EInvoiceLaravel\Support\ReaderLimits;
  *     ]);
  *
  * null and "" pass: add "required" to require a value. The messages are translatable (einvoice::validation.*)
- * and never contain a file path or a library exception message.
+ * and never contain a file path or a library exception message. The
+ * finding's own message and location (:message, :location) are put into the
+ * application's current locale by the MessageTranslator binding, or into the
+ * locale given here; whatever has no translation stays English.
  */
 final readonly class EInvoice implements ValidationRule
 {
@@ -37,6 +42,8 @@ final readonly class EInvoice implements ValidationRule
         public bool $validate = false,
         /** At most this many finding messages, then one that counts the rest. */
         public int $maxFindings = 20,
+        /** The language of the findings' messages; the application's current locale when null. */
+        public ?string $locale = null,
     ) {
         if ($maxFindings < 1) {
             throw new \InvalidArgumentException(\sprintf('The "maxFindings" argument of %s must be at least 1, %d given.', self::class, $maxFindings));
@@ -44,9 +51,9 @@ final readonly class EInvoice implements ValidationRule
     }
 
     /** Shorthand for new EInvoice(validate: true, ...). */
-    public static function valid(int $maxFindings = 20): self
+    public static function valid(int $maxFindings = 20, ?string $locale = null): self
     {
-        return new self(true, $maxFindings);
+        return new self(true, $maxFindings, $locale);
     }
 
     /**
@@ -94,12 +101,14 @@ final readonly class EInvoice implements ValidationRule
         }
 
         $fatals = self::service($container, Validator::class)->validate($invoice)->fatals();
+        $translator = self::service($container, MessageTranslator::class);
+        $locale = $this->locale ?? CurrentLocale::of($container);
         foreach (\array_slice($fatals, 0, $this->maxFindings) as $finding) {
             $fail('einvoice::validation.finding')->translate([
                 'rule' => $finding->ruleId,
-                'message' => $finding->message,
+                'message' => $translator->translate($finding, $locale),
                 'term' => $finding->term ?? '',
-                'location' => $finding->location ?? '',
+                'location' => $translator->translateLocation($finding->location, $locale) ?? '',
             ]);
         }
         $more = \count($fatals) - $this->maxFindings;

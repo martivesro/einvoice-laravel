@@ -9,9 +9,11 @@ use Martive\EInvoice\Exception\EInvoiceException;
 use Martive\EInvoice\Reader\InvoiceReader;
 use Martive\EInvoice\Reader\ReadResult;
 use Martive\EInvoice\Validation\Finding;
+use Martive\EInvoice\Validation\Messages\MessageTranslator;
 use Martive\EInvoice\Validation\Severity;
 use Martive\EInvoice\Validation\ValidationReport;
 use Martive\EInvoice\Validation\Validator;
+use Martive\EInvoiceLaravel\Support\CurrentLocale;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -23,6 +25,11 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  *
  * Exit code 1 when the file cannot be read, or with --validate when any
  * finding is fatal. Warnings alone do not fail. An unknown --format exits 2.
+ *
+ * Findings are written in the application's current locale, or the one
+ * given with --locale; whatever has no translation stays English. The JSON
+ * output also gives each finding's message_key, which does not depend on the
+ * locale.
  */
 final class InspectCommand extends Command
 {
@@ -32,12 +39,13 @@ final class InspectCommand extends Command
     protected $signature = 'einvoice:inspect
         {file : Path to an e-invoice: UBL, CII, ISDOC, ISDOCX, or a PDF with an embedded invoice}
         {--validate : Also validate the invoice and list the findings; fails when any is fatal}
-        {--format=text : Output format: text or json}';
+        {--format=text : Output format: text or json}
+        {--locale= : Language of the findings, e.g. en or sk; default: the application locale}';
 
     /** @var string */
     protected $description = 'Read an e-invoice file and print a short summary';
 
-    public function handle(InvoiceReader $reader, Validator $validator): int
+    public function handle(InvoiceReader $reader, Validator $validator, MessageTranslator $translator): int
     {
         $io = $this->output;
         $output = $this->output->getOutput();
@@ -48,6 +56,13 @@ final class InspectCommand extends Command
 
             return self::INVALID;
         }
+        $locale = $this->option('locale');
+        if ($locale !== null && (!\is_string($locale) || \preg_match('/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$/', $locale) !== 1)) {
+            $io->error('The locale must be a language code such as "en", "sk" or "sk_SK".');
+
+            return self::INVALID;
+        }
+        $locale ??= CurrentLocale::of($this->laravel);
         $json = $format === 'json';
 
         $bytes = \is_file($file) && \is_readable($file) ? \file_get_contents($file) : false;
@@ -66,11 +81,11 @@ final class InspectCommand extends Command
         $report = $this->option('validate') === true ? $validator->validate($result->invoice) : null;
 
         if ($json) {
-            $output->writeln(self::json(self::summary($result, $report)), OutputInterface::OUTPUT_RAW);
+            $output->writeln(self::json(self::summary($result, $report, $translator, $locale)), OutputInterface::OUTPUT_RAW);
         } else {
             $this->printSummary($io, $result);
             if ($report !== null) {
-                self::printReport($io, $report);
+                self::printReport($io, $report, $translator, $locale);
             }
         }
 
@@ -106,7 +121,7 @@ final class InspectCommand extends Command
         );
     }
 
-    private static function printReport(SymfonyStyle $io, ValidationReport $report): void
+    private static function printReport(SymfonyStyle $io, ValidationReport $report, MessageTranslator $translator, string $locale): void
     {
         if (\count($report) === 0) {
             $io->success('No findings.');
@@ -119,7 +134,7 @@ final class InspectCommand extends Command
                 continue;
             }
             $io->section(\sprintf('%s (%d)', $severity === Severity::Fatal ? 'Fatal' : 'Warnings', \count($findings)));
-            $io->listing(\array_map(static fn(Finding $finding): string => (string) $finding, $findings));
+            $io->listing(\array_map(static fn(Finding $finding): string => $translator->describe($finding, $locale), $findings));
         }
         if ($report->isValid()) {
             $io->success('Valid: no fatal findings.');
@@ -129,7 +144,7 @@ final class InspectCommand extends Command
     }
 
     /** @return array<string, mixed> */
-    private static function summary(ReadResult $result, ?ValidationReport $report): array
+    private static function summary(ReadResult $result, ?ValidationReport $report, MessageTranslator $translator, string $locale): array
     {
         $invoice = $result->invoice;
         $totals = $invoice->totals;
@@ -163,9 +178,11 @@ final class InspectCommand extends Command
                 'findings' => \array_map(static fn(Finding $finding): array => [
                     'rule_id' => $finding->ruleId,
                     'severity' => $finding->severity->value,
-                    'message' => $finding->message,
+                    'message' => $translator->translate($finding, $locale),
                     'term' => $finding->term,
-                    'location' => $finding->location,
+                    'location' => $translator->translateLocation($finding->location, $locale),
+                    // The key of the message in the library's catalogues; null for a plain-text finding.
+                    'message_key' => $finding->messageKey,
                 ], $report->findings),
             ];
         }

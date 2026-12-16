@@ -13,7 +13,7 @@ use Psr\Http\Message\StreamFactoryInterface;
 
 /**
  * Finds the PSR-18 client, PSR-17 factories and PSR-20 clock the SAPI-SK
- * client needs, in this order:
+ * client and the Peppol lookup need, in this order:
  *
  * 1. the binding named in the configuration ("http_client", "request_factory",
  *    "stream_factory", "clock");
@@ -53,6 +53,7 @@ final readonly class HttpServices
      * @param string                     $path     the configuration path of the bindings, for messages
      * @param string                     $guzzleClient  overridable for tests only
      * @param string                     $guzzleFactory overridable for tests only
+     * @param array<string, mixed>       $guzzleOptions the options of a Guzzle client created here
      */
     public static function resolve(
         Container $container,
@@ -60,9 +61,10 @@ final readonly class HttpServices
         string $path,
         string $guzzleClient = self::GUZZLE_CLIENT,
         string $guzzleFactory = self::GUZZLE_FACTORY,
+        array $guzzleOptions = self::GUZZLE_OPTIONS,
     ): self {
         $httpClient = self::service($container, $bindings['http_client'] ?? null, ClientInterface::class, $path, 'http_client')
-            ?? self::guzzle($guzzleClient, ClientInterface::class, [self::GUZZLE_OPTIONS])
+            ?? self::guzzle($guzzleClient, ClientInterface::class, [$guzzleOptions])
             ?? throw new ConfigurationException(\sprintf('No PSR-18 HTTP client is available. ' . self::INSTALL_HINT, ClientInterface::class, $path, 'http_client'));
 
         $requestFactory = self::service($container, $bindings['request_factory'] ?? null, RequestFactoryInterface::class, $path, 'request_factory')

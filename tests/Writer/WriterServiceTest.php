@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Martive\EInvoiceLaravel\Tests\Writer;
 
+use Martive\EInvoice\Exception\UnsupportedPdfException;
 use Martive\EInvoice\Format;
+use Martive\EInvoice\Reader\InvoiceReader;
+use Martive\EInvoice\Writer\Cii\CiiGuideline;
+use Martive\EInvoice\Writer\Pdf\FacturXWriter;
+use Martive\EInvoiceLaravel\Tests\App\MinimalPdf;
 use Martive\EInvoiceLaravel\Tests\App\Services;
 use Martive\EInvoiceLaravel\Tests\TestCase;
 
@@ -62,6 +67,74 @@ final class WriterServiceTest extends TestCase
 
         self::assertStringContainsString("\n  <cbc:", $xml);
         self::assertSame($invoice->number, $services->reader->read($xml)->invoice->number);
+    }
+
+    public function testWritesCii(): void
+    {
+        $services = $this->services();
+        $original = $services->reader->read(self::fixture('invoice.xml'))->invoice;
+
+        $cii = $services->writer->write($original, Format::Cii);
+        $again = $services->reader->read($cii);
+
+        self::assertSame(Format::Cii, $again->format);
+        self::assertSame($original->number, $again->invoice->number);
+        self::assertSame((string) $original->totals->payable, (string) $again->invoice->totals->payable);
+        self::assertStringNotContainsString("\n  <rsm:", $cii, 'Not indented by default.');
+    }
+
+    public function testTheCiiGuidelineIsConfigurable(): void
+    {
+        $services = $this->services(['writer' => ['cii_guideline_id' => 'urn:cen.eu:en16931:2017#compliant#urn:vzorova-firma.example:cius']]);
+        $invoice = $services->reader->read(self::fixture('invoice.xml'))->invoice;
+
+        $cii = $services->writer->write($invoice, Format::Cii);
+
+        self::assertSame('urn:cen.eu:en16931:2017#compliant#urn:vzorova-firma.example:cius', $services->reader->read($cii)->invoice->customizationId);
+        self::assertSame($invoice->customizationId, $services->reader->read($services->writer->write($invoice))->invoice->customizationId, 'UBL keeps the invoice\'s own.');
+    }
+
+    public function testWithoutAGuidelineCiiGetsTheInvoicesOwn(): void
+    {
+        $services = $this->services(['writer' => ['pretty_print' => true]]);
+        $invoice = $services->reader->read(self::fixture('invoice.xml'))->invoice;
+
+        $cii = $services->writer->write($invoice, Format::Cii);
+
+        self::assertSame($invoice->customizationId ?? CiiGuideline::EN16931, $services->reader->read($cii)->invoice->customizationId);
+        self::assertStringContainsString("\n  <rsm:", $cii, 'pretty_print applies to CII too.');
+    }
+
+    public function testFacturXWriterEmbedsTheInvoiceInAPdfA(): void
+    {
+        $reader = $this->service(InvoiceReader::class);
+        $invoice = $reader->read(self::fixture('invoice.xml'))->invoice;
+
+        $hybrid = $this->service(FacturXWriter::class)->fromInvoice(MinimalPdf::build(pdfA: true), $invoice);
+
+        self::assertTrue($hybrid->claimsPdfA3());
+        $again = $reader->read($hybrid->bytes);
+        self::assertSame('factur-x.xml', $again->containerEntry);
+        self::assertSame($invoice->number, $again->invoice->number);
+    }
+
+    public function testFacturXWriterRefusesAPdfThatIsNotPdfA(): void
+    {
+        $invoice = $this->service(InvoiceReader::class)->read(self::fixture('invoice.xml'))->invoice;
+
+        $this->expectException(UnsupportedPdfException::class);
+        $this->service(FacturXWriter::class)->fromInvoice(MinimalPdf::build(pdfA: false), $invoice);
+    }
+
+    public function testFacturXWriterCanBeAllowedNonPdfA(): void
+    {
+        $this->configure(['facturx' => ['allow_non_pdf_a' => true]]);
+        $invoice = $this->service(InvoiceReader::class)->read(self::fixture('invoice.xml'))->invoice;
+
+        $hybrid = $this->service(FacturXWriter::class)->fromInvoice(MinimalPdf::build(pdfA: false), $invoice);
+
+        self::assertNull($hybrid->pdfA);
+        self::assertSame($invoice->number, $this->service(InvoiceReader::class)->read($hybrid->bytes)->invoice->number);
     }
 
     /** @param array<string, mixed> $config */
