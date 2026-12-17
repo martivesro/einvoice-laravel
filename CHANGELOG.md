@@ -54,6 +54,6 @@ First release, for Laravel 12 and 13, PHP 8.2 to 8.5. Requires `martive/einvoice
 - `EInvoice` validation rule for strings and uploaded files: arguments `validate` and `maxFindings`; one translatable message per reader exception and per fatal finding, in English and Slovak.
 - `einvoice:inspect` Artisan command, printing a summary of a file; `--validate` lists the findings and fails on a fatal one; `--format=json` prints a machine-readable summary.
 
-[Unreleased]: https://github.com/martivesro/einvoice-laravel/compare/v0.1.0...HEAD
-[0.2.0]: https://github.com/martivesro/einvoice-laravel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/martivesro/einvoice-laravel/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/martivesro/einvoice-laravel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/martivesro/einvoice-laravel/releases/tag/v0.1.0
