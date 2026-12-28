@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+For `martive/einvoice` 0.3. Laravel 12 and 13, PHP 8.2 to 8.5.
+
+To upgrade: `composer require martive/einvoice-laravel:^0.3` (it brings the core `^0.3`). Then check your catalogue and label directories (`messages.catalogues`, `render.translations`): every file named after a locale must be a plain `return [...]` array, see Changed. Nothing else is required; read Changed for what your users will see differently.
+
+### Added
+
+- The `EInvoice` rule's own messages in German (`lang/de`), Danish (`lang/da`) and Czech (`lang/cs`), beside English and Slovak, with a test that every language has the keys and placeholders of English. Published with the tag `einvoice-lang` as before; a translation you published yourself still wins.
+- Tests for the core 0.3 behaviour through the container: findings in German, Danish and Czech without a catalogue of the application, a German view with translated findings, the application's catalogues in the view, catalogue and label files with code refused, and the UBL writer's handling of a gross price without a price discount.
+
+### Changed
+
+- Requires `martive/einvoice` `^0.3` (was `^0.2`); branch alias `0.3.x-dev`.
+- The HTML view (`HtmlRendererFactory`, the `HtmlRenderer` binding and `<x-einvoice-invoice>`) shows the findings of a report in the view's language, through the bound `MessageTranslator`, so your `messages.catalogues` apply; before, they were English whatever the locale. A finding without a translation stays English. To do: nothing. The view's labels and its findings are always in the same language; for English findings, render the view with the locale `en`.
+- `HtmlRendererFactory` takes the `MessageTranslator` as an optional third constructor argument and no longer catches `UnknownLocaleException`: the core's `Locale::load()` falls back by itself (`de_AT` → `de` → `en`). A label file in `render.translations` that is not a plain array now throws `UnknownLocaleException` when the renderer for its locale is made; the factory used to catch it and give English. Since the factory resolves the `MessageTranslator`, a wrong `messages.catalogues` directory now also fails when the factory is first resolved.
+- `config/einvoice.php` comments and the README: the built-in languages are `cs`, `da`, `de`, `en` and `sk` for messages and labels, only plain-array `<locale>.php` files are read, findings in the view are translated, and what the writer does with incomplete models.
+- From the core 0.3, which this release brings in (see its CHANGELOG):
+  - Findings in German, Danish and Czech for every rule (before: German and Danish only for those countries' rules). With the application locale `de`, `da` or `cs`, the `EInvoice` rule's `:message` and `:location`, `einvoice:inspect` (text and the JSON `message` and `location`) and the view are now in that language where they were English. To do: nothing, unless you need English: pass `new EInvoice(locale: 'en')` or `--locale=en` (scripts should read `message_key`). With the new `lang/de`, `lang/da` and `lang/cs`, the rule's own wrapper messages follow too.
+  - `Catalogue::fromDirectory()` reads only files named after a locale (`en.php`, `pt_BR.php`, `de-AT.php`), and each must be nothing but `return ['key' => 'template', …];` with constant strings (joined with `.` if you like), optionally after `declare(strict_types=1);` and comments. A file with any other code (a function call, a constant, `array()`, a variable) is never run and throws `MessageException` when the `MessageTranslator` is first resolved; the same for HTML view labels in `render.translations`, with `UnknownLocaleException`. Other `*.php` files in a catalogue directory are no longer loaded. To do: rewrite any such file in `messages.catalogues` or `render.translations` as a plain array.
+  - The UBL writer gives a line with a gross price (BT-148) and no price discount (BT-147), as read from CII and Factur-X, the discount gross − net price (usually `0.00`), so the UBL is schema-valid; a gross price below the net price now throws `UnwritableInvoiceException` (one more case). To do: catch `UnwritableInvoiceException` where you convert to UBL, as for the other cases, or write such an invoice as CII.
+  - An invoice without lines or a payment means without a code is written to UBL as it is, which is then not valid UBL (BR-16, BR-49). This was already so and is now documented; write such documents as CII.
+  - Fewer false findings: an ISDOC alternate bank account now has payment means code 42 (no BR-49), and BR-CO-14 and BR-CO-15 no longer report a CII invoice that leaves out the VAT total (BT-110) because no VAT is due.
+
 ## [0.2.0] - 2026-12-17
 
 For `martive/einvoice` 0.2. Laravel 12 and 13, PHP 8.2 to 8.5.
@@ -54,6 +78,7 @@ First release, for Laravel 12 and 13, PHP 8.2 to 8.5. Requires `martive/einvoice
 - `EInvoice` validation rule for strings and uploaded files: arguments `validate` and `maxFindings`; one translatable message per reader exception and per fatal finding, in English and Slovak.
 - `einvoice:inspect` Artisan command, printing a summary of a file; `--validate` lists the findings and fails on a fatal one; `--format=json` prints a machine-readable summary.
 
-[Unreleased]: https://github.com/martivesro/einvoice-laravel/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/martivesro/einvoice-laravel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/martivesro/einvoice-laravel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/martivesro/einvoice-laravel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/martivesro/einvoice-laravel/releases/tag/v0.1.0
