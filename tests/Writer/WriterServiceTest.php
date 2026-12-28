@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Martive\EInvoiceLaravel\Tests\Writer;
 
 use Martive\EInvoice\Exception\UnsupportedPdfException;
+use Martive\EInvoice\Exception\UnwritableInvoiceException;
 use Martive\EInvoice\Format;
 use Martive\EInvoice\Reader\InvoiceReader;
 use Martive\EInvoice\Writer\Cii\CiiGuideline;
@@ -44,6 +45,27 @@ final class WriterServiceTest extends TestCase
         self::assertSame(Format::UblInvoice, $ubl->format);
         self::assertSame($cii->invoice->number, $ubl->invoice->number);
         self::assertSame((string) $cii->invoice->totals->payable, (string) $ubl->invoice->totals->payable);
+    }
+
+    public function testAGrossPriceAloneGetsTheDiscountUblNeeds(): void
+    {
+        $services = $this->services();
+        $cii = $services->reader->read(self::withGrossPrice('50.00'))->invoice;
+
+        $ubl = $services->writer->write($cii);
+
+        self::assertMatchesRegularExpression('~<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="EUR">0\.00</cbc:Amount><cbc:BaseAmount currencyID="EUR">50\.00</cbc:BaseAmount>~', $ubl);
+        self::assertSame((string) $cii->totals->payable, (string) $services->reader->read($ubl)->invoice->totals->payable);
+    }
+
+    public function testAGrossPriceBelowTheNetPriceCannotBeWrittenAsUbl(): void
+    {
+        $services = $this->services();
+        $cii = $services->reader->read(self::withGrossPrice('40.00'))->invoice;
+
+        self::assertSame(Format::Cii, $services->reader->read($services->writer->write($cii, Format::Cii))->format, 'CII has a place for it.');
+        $this->expectException(UnwritableInvoiceException::class);
+        $services->writer->write($cii);
     }
 
     public function testWritesACreditNoteAsACreditNote(): void
@@ -135,6 +157,16 @@ final class WriterServiceTest extends TestCase
 
         self::assertNull($hybrid->pdfA);
         self::assertSame($invoice->number, $this->service(InvoiceReader::class)->read($hybrid->bytes)->invoice->number);
+    }
+
+    /** The CII fixture with a gross price (BT-148) but no price discount (BT-147) on its first line, net price 50.00. */
+    private static function withGrossPrice(string $gross): string
+    {
+        $xml = self::fixture('invoice-cii.xml');
+        $net = "<ram:NetPriceProductTradePrice>\n          <ram:ChargeAmount>50.00</ram:ChargeAmount>";
+        self::assertStringContainsString($net, $xml);
+
+        return \str_replace($net, '<ram:GrossPriceProductTradePrice><ram:ChargeAmount>' . $gross . '</ram:ChargeAmount></ram:GrossPriceProductTradePrice>' . $net, $xml);
     }
 
     /** @param array<string, mixed> $config */
