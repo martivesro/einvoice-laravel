@@ -6,7 +6,8 @@ declare(strict_types=1);
  * Správy validačného pravidla EInvoice. Upraviť ich môžete po publikovaní:
  * "php artisan vendor:publish --tag=einvoice-lang".
  *
- * Text pravidla (:message) pochádza z knižnice a je v angličtine.
+ * finding: aj :term a :location (môžu byť prázdne). Text pravidla
+ * (:message) pochádza z MessageTranslatora, v jazyku aplikácie.
  */
 return [
     'type' => 'Pole :attribute musí byť súbor alebo reťazec.',

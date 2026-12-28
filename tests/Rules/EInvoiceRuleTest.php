@@ -215,14 +215,101 @@ final class EInvoiceRuleTest extends TestCase
         self::assertSame('Elektronická faktúra x porušuje ešte 12 pravidiel.', $translator->choice('einvoice::validation.more_findings', 12, ['attribute' => 'x', 'count' => '12']));
     }
 
-    public function testEveryLanguageHasEveryMessage(): void
+    public function testTheBuiltInLanguages(): void
     {
-        $en = require __DIR__ . '/../../lang/en/validation.php';
-        $sk = require __DIR__ . '/../../lang/sk/validation.php';
+        self::assertSame(['cs', 'da', 'de', 'en', 'sk'], \array_keys(self::languages()));
+    }
 
-        self::assertIsArray($en);
-        self::assertIsArray($sk);
-        self::assertSame(\array_keys($en), \array_keys($sk));
+    #[DataProvider('languageProvider')]
+    public function testEveryLanguageHasTheKeysAndPlaceholdersOfEnglish(string $language): void
+    {
+        $english = self::languages()['en'];
+        $messages = self::languages()[$language];
+
+        self::assertSame(\array_keys($english), \array_keys($messages), $language . ': the same keys, in the same order.');
+        foreach ($english as $key => $template) {
+            self::assertSame(self::placeholders($template), self::placeholders($messages[$key]), \sprintf('%s: the placeholders of "%s".', $language, $key));
+        }
+    }
+
+    #[DataProvider('languageProvider')]
+    public function testEveryLanguageHasAPluralFormForEveryCount(string $language): void
+    {
+        \app()->setLocale($language);
+        $translator = $this->service(\Illuminate\Contracts\Translation\Translator::class);
+
+        foreach ([1, 2, 3, 5, 12, 21] as $count) {
+            $message = $translator->choice('einvoice::validation.more_findings', $count, ['attribute' => 'x', 'count' => (string) $count]);
+            self::assertStringContainsString(' ' . $count . ' ', $message, \sprintf('%s, %d', $language, $count));
+            self::assertStringNotContainsString('|', $message);
+            self::assertStringNotContainsString('{', $message);
+            self::assertStringNotContainsString('[', $message);
+            self::assertStringEndsWith('.', $message);
+        }
+    }
+
+    public function testGermanFindingsWithoutACatalogueOfYourOwn(): void
+    {
+        \app()->setLocale('de');
+
+        $errors = $this->errors(self::fixture('invoice-wrong-total.xml'), new EInvoice(validate: true));
+
+        \sort($errors);
+        self::assertStringStartsWith('Die elektronische Rechnung invoice verstößt gegen die Regel BR-CO-15: Der Rechnungsgesamtbetrag einschließlich Umsatzsteuer (BT-112) stimmt nicht', $errors[0]);
+    }
+
+    public function testDanishAndCzechWrappers(): void
+    {
+        $order = '<Order xmlns="urn:oasis:names:specification:ubl:schema:xsd:Order-2"/>';
+
+        \app()->setLocale('da');
+        self::assertSame(['Filen invoice er ikke en elektronisk faktura i et understøttet format.'], $this->errors($order, new EInvoice()));
+        $errors = $this->errors(self::fixture('invoice-wrong-total.xml'), new EInvoice(validate: true));
+        \sort($errors);
+        self::assertStringStartsWith('Den elektroniske faktura invoice overtræder regel BR-CO-15: Fakturabeløbet med moms (BT-112) er 865.51', $errors[0]);
+
+        \app()->setLocale('cs');
+        self::assertSame(['Soubor invoice není elektronická faktura v podporovaném formátu.'], $this->errors($order, new EInvoice()));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function languageProvider(): iterable
+    {
+        foreach (\array_keys(self::languages()) as $language) {
+            yield $language => [$language];
+        }
+    }
+
+    /** @return array<string, array<string, string>> language => key => message, from lang/<language>/validation.php */
+    private static function languages(): array
+    {
+        $languages = [];
+        $files = \glob(__DIR__ . '/../../lang/*/validation.php');
+        self::assertIsArray($files);
+        foreach ($files as $file) {
+            $messages = require $file;
+            self::assertIsArray($messages);
+            $strings = [];
+            foreach ($messages as $key => $message) {
+                self::assertIsString($key);
+                self::assertIsString($message);
+                $strings[$key] = $message;
+            }
+            $languages[\basename(\dirname($file))] = $strings;
+        }
+        \ksort($languages);
+
+        return $languages;
+    }
+
+    /** @return list<string> the distinct :placeholders of a message, sorted */
+    private static function placeholders(string $message): array
+    {
+        \preg_match_all('/:([a-z_]+)/', $message, $matches);
+        $placeholders = \array_values(\array_unique($matches[1]));
+        \sort($placeholders);
+
+        return $placeholders;
     }
 
     public function testMaxFindingsMustBePositive(): void
