@@ -45,14 +45,18 @@ return [
 
     /*
      * The MessageTranslator, which puts validation findings into the
-     * application's locale (the EInvoice rule and einvoice:inspect use it).
-     * Built in: English and Slovak for every rule, Danish and German for
-     * those countries' rules.
+     * application's locale (the EInvoice rule, einvoice:inspect and the HTML
+     * view use it). Built in for every rule: cs, da, de, en, sk. A regional
+     * locale falls back to its language ("de_AT" -> "de"), anything without
+     * a translation stays English.
      */
     'messages' => [
-        // Directories of your own catalogues (one <locale>.php per language,
-        // returning rule key => template), added on top of the built-in
-        // ones; where both have a key, yours wins.
+        // Directories of your own catalogues (one <locale>.php per language),
+        // added on top of the built-in ones; where both have a key, yours
+        // wins. Only files named after a locale are read, and each must be
+        // nothing but `return ['rule key' => 'template', ...];` with constant
+        // strings: a file with any other code is never run and throws a
+        // MessageException when the translator is first used.
         'catalogues' => [
             // resource_path('einvoice/messages'),
         ],
@@ -60,12 +64,18 @@ return [
 
     /*
      * The HTML view of an invoice (HtmlRendererFactory, HtmlRenderer and the
-     * <x-einvoice-invoice> Blade component). Built-in labels: en, sk; any
-     * other locale falls back to English.
+     * <x-einvoice-invoice> Blade component). Built-in labels: cs, da, de,
+     * en, sk; a regional locale falls back to its language, any other locale
+     * to English. The findings of a report are translated by the
+     * MessageTranslator above.
      */
     'render' => [
         // A directory of label files of your own (<locale>.php), searched
-        // before the built-in ones. null: the built-in ones only.
+        // before the built-in ones: a file of yours replaces the built-in one
+        // of its language, and the keys it lacks come from English. Like a
+        // catalogue, it must be a plain array of constant strings; one with
+        // other code is never run and throws an UnknownLocaleException.
+        // null: the built-in ones only.
         'translations' => null,
     ],
 

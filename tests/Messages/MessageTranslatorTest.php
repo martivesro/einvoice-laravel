@@ -24,6 +24,18 @@ final class MessageTranslatorTest extends TestCase
         self::assertSame($finding->message, $translator->translate($finding, 'fr'), 'No catalogue: English.');
     }
 
+    public function testGermanDanishAndCzechAreBuiltIn(): void
+    {
+        $finding = $this->finding();
+        $translator = $this->service(MessageTranslator::class);
+
+        self::assertStringStartsWith('Der Rechnungsgesamtbetrag einschließlich Umsatzsteuer (BT-112) stimmt nicht', $translator->translate($finding, 'de'));
+        self::assertStringStartsWith('Der Rechnungsgesamtbetrag', $translator->translate($finding, 'de_AT'), 'A region falls back to its language.');
+        self::assertStringStartsWith('Fakturabeløbet med moms (BT-112) er 865.51', $translator->translate($finding, 'da'));
+        self::assertNotSame($finding->message, $translator->translate($finding, 'cs'));
+        self::assertSame('[BR-CO-15] ' . $translator->translate($finding, 'de'), $translator->describe($finding, 'de'));
+    }
+
     public function testCataloguesFromTheConfigurationWin(): void
     {
         $this->configure(['messages.catalogues' => [__DIR__ . '/../Fixtures/messages']]);
@@ -40,6 +52,18 @@ final class MessageTranslatorTest extends TestCase
 
         $this->expectException(MessageException::class);
         $this->service(MessageTranslator::class);
+    }
+
+    public function testACatalogueFileWithCodeIsRefusedAndNeverRun(): void
+    {
+        $this->configure(['messages.catalogues' => [__DIR__ . '/../Fixtures/code']]);
+
+        try {
+            $this->service(MessageTranslator::class);
+            self::fail('Expected a MessageException.');
+        } catch (MessageException) {
+        }
+        self::assertFalse(\defined('EINVOICE_LARAVEL_CODE_FIXTURE_RAN'), 'The file was never run.');
     }
 
     private function finding(): \Martive\EInvoice\Validation\Finding

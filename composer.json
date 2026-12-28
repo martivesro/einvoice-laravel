@@ -9,7 +9,7 @@
     ],
     "require": {
         "php": ">=8.2",
-        "martive/einvoice": "^0.2",
+        "martive/einvoice": "^0.3",
         "illuminate/console": "^12.0 || ^13.0",
         "illuminate/container": "^12.0 || ^13.0",
         "illuminate/contracts": "^12.0 || ^13.0",
@@ -48,7 +48,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "0.2.x-dev"
+            "dev-main": "0.3.x-dev"
         },
         "laravel": {
             "providers": [
