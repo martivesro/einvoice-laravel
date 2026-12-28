@@ -18,6 +18,10 @@ use Martive\EInvoiceLaravel\Render\HtmlRendererFactory;
  *     <x-einvoice-invoice :invoice="$invoice" />
  *     <x-einvoice-invoice :invoice="$invoice" :report="$report" locale="sk" />
  *
+ * The labels and the findings of the report are in the locale (the
+ * findings through the container's MessageTranslator, with the
+ * application's catalogues; a finding without a translation stays English).
+ *
  * It renders HtmlRenderer::renderFragment(), which escapes every value
  * itself; the fragment is returned as HTML, so Blade does not escape it a
  * second time. The fragment has no inline styles or scripts: add

@@ -106,6 +106,7 @@ final class EInvoiceServiceProvider extends ServiceProvider
         $this->app->singleton(HtmlRendererFactory::class, static fn(Container $app): HtmlRendererFactory => new HtmlRendererFactory(
             static fn(): string => CurrentLocale::of($app),
             self::settings($app)->section('render')->nullableString('translations'),
+            self::make($app, MessageTranslator::class),
         ));
 
         // Not shared: the locale can change between requests (Octane, queues).

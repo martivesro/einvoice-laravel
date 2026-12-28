@@ -6,15 +6,18 @@ namespace Martive\EInvoiceLaravel\Render;
 
 use Martive\EInvoice\Render\HtmlRenderer;
 use Martive\EInvoice\Render\Locale;
-use Martive\EInvoice\Render\UnknownLocaleException;
+use Martive\EInvoice\Validation\Messages\MessageTranslator;
 
 /**
  * Gives the library's HtmlRenderer for a locale, by default the
- * application's current one (App::getLocale()). A locale without labels
- * (neither built in nor in the configured directory) falls back to English
- * instead of throwing, so a view never fails because of the user's language.
+ * application's current one (App::getLocale()). The labels come from
+ * Locale::load(), which falls back from the locale to its language to
+ * English ("de_AT" → "de" → "en"), so a view never fails because of the
+ * user's language. The findings of a report are put into the same language
+ * by the MessageTranslator given here (the container's, with the
+ * application's catalogues).
  *
- *     $html = app(HtmlRendererFactory::class)->forLocale()->renderFragment($invoice);
+ *     $html = app(HtmlRendererFactory::class)->forLocale()->renderFragment($invoice, $report);
  */
 final class HtmlRendererFactory
 {
@@ -26,22 +29,19 @@ final class HtmlRendererFactory
         private readonly \Closure $currentLocale,
         /** A directory of label files of your own (<locale>.php), searched before the built-in ones. */
         private readonly ?string $directory = null,
+        /** Translates the findings of a report; null: the library's built-in catalogues. */
+        private readonly ?MessageTranslator $translator = null,
     ) {}
 
-    /** The renderer for the locale ("sk", "sk_SK", "sk-SK"); the current locale when null. */
+    /**
+     * The renderer for the locale ("sk", "sk_SK", "sk-SK"); the current locale when null.
+     *
+     * @throws \Martive\EInvoice\Render\UnknownLocaleException a label file for the locale is not a plain array of strings
+     */
     public function forLocale(?string $locale = null): HtmlRenderer
     {
         $locale ??= ($this->currentLocale)();
 
-        return $this->renderers[$locale] ??= new HtmlRenderer($this->locale($locale));
-    }
-
-    private function locale(string $code): Locale
-    {
-        try {
-            return Locale::load($code, $this->directory);
-        } catch (UnknownLocaleException) {
-            return Locale::load(Locale::DEFAULT, $this->directory);
-        }
+        return $this->renderers[$locale] ??= new HtmlRenderer(Locale::load($locale, $this->directory), $this->translator);
     }
 }
